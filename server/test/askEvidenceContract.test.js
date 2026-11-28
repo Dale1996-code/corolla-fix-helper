@@ -16,6 +16,8 @@ import {
   validateEvidencePayload,
   verifyEvidence,
 } from "../src/services/askEvidenceContract.js";
+import { ENTRY_SCOPE_VERSION } from "../src/services/evidenceApplicability.js";
+import { EMPTY_APPLICABILITY_PROFILE } from "../src/services/vehicleApplicabilityProfile.js";
 
 const chunk = (overrides = {}) => ({
   documentId: 7,
@@ -2117,13 +2119,32 @@ function everyRejection() {
           sourceId: "S2",
           evidenceQuote: "Drain plug 40 N*m Filter cap 25 N*m",
         },
+        // wrong_variant -- every earlier check passes, but the manual prints
+        // the figure for another engine than the owner's (N5 P3).
+        {
+          claim: "The oil drain plug torque is 40 N*m.",
+          sourceId: "S3",
+          evidenceQuote: "2AZ-FE engine: oil drain plug 40 N*m",
+        },
+        // variant_unresolved -- the claim names an engine the cited text
+        // never scopes the figure to.
+        {
+          claim: "For the 2ZR-FE, the drain plug torque is 40 N*m.",
+          sourceId: "S2",
+          evidenceQuote: "Drain plug 40 N*m",
+        },
       ],
       // unsourced_specification
       generalGuidance: ["Tighten it to about 40 Nm."],
       // unsourced_gap_specification
       gaps: ["The manual does not give the 12 Nm sensor torque."],
     }),
-    [chunk(), chunk({ chunkText: "Drain plug 40 N*m Filter cap 25 N*m" })]
+    [
+      chunk(),
+      chunk({ chunkText: "Drain plug 40 N*m Filter cap 25 N*m" }),
+      chunk({ chunkText: "2AZ-FE engine: oil drain plug 40 N*m" }),
+    ],
+    { applicabilityProfile: { ...EMPTY_APPLICABILITY_PROFILE, engineCode: "2ZR-FE" } }
   );
 }
 
@@ -2993,3 +3014,100 @@ for (const [id, claim, quote] of [
     assert.equal(verifySingleClaim(claim, quote).documentSupported.length, 0);
   });
 }
+
+// ---- Vehicle applicability (N5 P3) ----
+//
+// The last check: which engine the manual prints the cited figure for. Every
+// string is SYNTHETIC. The owner profile is passed explicitly; omitted, it is
+// unknown, and unknown never matches an engine-scoped figure.
+
+const OWNER_2ZR = { ...EMPTY_APPLICABILITY_PROFILE, engineCode: "2ZR-FE" };
+
+function verifyScoped(claim, quote, chunkText, { profile = OWNER_2ZR, scopeAtStart, scopeVersion } = {}) {
+  return verifyEvidence(
+    payload({ documentSupported: [{ claim, sourceId: "S1", evidenceQuote: quote }] }),
+    [chunk({ chunkText, ...(scopeAtStart === undefined ? {} : { scopeAtStart, scopeVersion }) })],
+    { applicabilityProfile: profile }
+  );
+}
+
+test("the reported defect: a 2AZ-FE figure no longer verifies a 2ZR-FE claim (N5 P3)", () => {
+  const chunkText = "Oil drain plug. 2AZ-FE engine: oil drain plug 40 N*m.";
+  const result = verifyScoped(
+    "For the 2ZR-FE, the oil drain plug torque is 40 N*m.",
+    "2AZ-FE engine: oil drain plug 40 N*m",
+    chunkText
+  );
+
+  assert.equal(result.documentSupported.length, 0);
+  assert.equal(result.rejected[0].reason, "wrong_variant");
+  assert.equal(deriveEvidenceStatus(result), "not_found");
+  // The gap names the other engine, never the figure.
+  assert.match(result.gaps[0], /another engine, 2AZ-FE/);
+  assert.doesNotMatch(result.gaps[0], /40/);
+});
+
+test("an accepted claim says what the source states about the engine, and nothing more", () => {
+  const own = verifyScoped("The oil drain plug torque is 37 N*m.", "2ZR-FE engine: oil drain plug 37 N*m", "2ZR-FE engine: oil drain plug 37 N*m");
+  assert.deepEqual(own.documentSupported[0].applicability, { verdict: "applies", engine: "2ZR-FE" });
+
+  const unmarked = verifyScoped("The oil drain plug torque is 37 N*m.", "Oil drain plug 37 N*m", "Oil drain plug 37 N*m");
+  assert.deepEqual(unmarked.documentSupported[0].applicability, { verdict: "not_stated", engine: null });
+});
+
+test("with no engine code saved, an engine-scoped figure is refused and the gap says why", () => {
+  const result = verifyScoped(
+    "The oil drain plug torque is 37 N*m.",
+    "2ZR-FE engine: oil drain plug 37 N*m",
+    "2ZR-FE engine: oil drain plug 37 N*m",
+    { profile: EMPTY_APPLICABILITY_PROFILE }
+  );
+
+  assert.equal(result.rejected[0].reason, "variant_unresolved");
+  assert.equal(result.rejected[0].detail, "owner_engine_unknown");
+  assert.match(result.gaps[0], /engine code is not set in Settings/);
+
+  // The same is true when no profile is passed at all.
+  const defaulted = verifyEvidence(
+    payload({ documentSupported: [{ claim: "The oil drain plug torque is 37 N*m.", sourceId: "S1", evidenceQuote: "2ZR-FE engine: oil drain plug 37 N*m" }] }),
+    [chunk({ chunkText: "2ZR-FE engine: oil drain plug 37 N*m" })]
+  );
+  assert.equal(defaulted.rejected[0].reason, "variant_unresolved");
+});
+
+test("a current stored entry scope is read from the chunk; a stale one is ignored", () => {
+  const inside2az = JSON.stringify({ engine: { value: "2AZ-FE", exclude: false, kind: "inline_for" }, plant: null });
+  const quote = "Oil drain plug 40 N*m";
+
+  const current = verifyScoped("The oil drain plug torque is 40 N*m.", quote, quote, {
+    scopeAtStart: inside2az,
+    scopeVersion: ENTRY_SCOPE_VERSION,
+  });
+  assert.equal(current.rejected[0].reason, "wrong_variant");
+
+  const stale = verifyScoped("The oil drain plug torque is 40 N*m.", quote, quote, {
+    scopeAtStart: inside2az,
+    scopeVersion: "scope-v0",
+  });
+  assert.deepEqual(stale.documentSupported[0].applicability, { verdict: "not_stated", engine: null });
+});
+
+test("in a two-engine table the claim's own row decides, not a row printing the same number for another part", () => {
+  const chunkText = "2ZR-FE: oil drain plug 37 N*m 2AZ-FE: oil filter cap 37 N*m";
+  // The 37 N*m the claim names is the filter cap's, in the 2AZ-FE row.
+  const cap = verifyScoped("The oil filter cap torque is 37 N*m.", chunkText, chunkText);
+  assert.equal(cap.rejected[0]?.reason, "wrong_variant");
+
+  const plug = verifyScoped("The oil drain plug torque is 37 N*m.", chunkText, chunkText);
+  assert.deepEqual(plug.documentSupported[0]?.applicability, { verdict: "applies", engine: "2ZR-FE" });
+});
+
+test("earlier checks still decide first: a wrong unit-column figure is refused as before (N4-U)", () => {
+  const table = "2ZR-FE engine: Torque N*m kgf*cm ft.*lbf drain plug 37 377 27";
+  const wrong = verifyScoped("The drain plug torque is 377 N*m.", table, table);
+  assert.equal(wrong.rejected[0].reason, "numeric_anomaly");
+
+  const right = verifyScoped("The drain plug torque is 37 N*m.", table, table);
+  assert.equal(right.documentSupported.length, 1, JSON.stringify(right.rejected));
+  assert.equal(right.documentSupported[0].applicability.verdict, "applies");
+});

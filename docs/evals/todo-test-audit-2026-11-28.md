@@ -45,6 +45,12 @@ Ask accepts "For the 2ZR-FE, the oil drain plug torque is 40 N·m" against a quo
 oil drain plug 40 N·m": engine codes are not in the condition vocabulary. This belongs to roadmap N5 P3,
 whose design calls for new oracle rows; none exists yet.
 
+**Update, 2026-11-28 (later the same day): fixed by N5 P3** on branch
+`claude/n5-applicability-verification`. The claim is now refused as `wrong_variant`; the oracle row
+`N5-AP-defect` and 26 more `N5-AP-*` rows pin it (20 must-reject rows, each accepted on `main` at
+`52468f8`, and 7 controls). Group G (planner wrong engine, `N5-P6-*`) is unchanged: the planner does not
+apply the check yet (roadmap N5 P6).
+
 Smaller: the brake-work warning tells the owner to bleed the system even for a pad-only job.
 
 ## Recommended order (as of the audit)

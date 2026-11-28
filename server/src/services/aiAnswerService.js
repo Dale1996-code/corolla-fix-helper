@@ -17,6 +17,8 @@ import {
   readOpenAiResponse,
 } from "./openAiResponsePayload.js";
 import { applyRelevanceFloor } from "./relevanceFloor.js";
+import { loadChunkEntryScopes, withChunkEntryScopes } from "./chunkEntryScopeService.js";
+import { getApplicabilityProfile } from "./vehicleService.js";
 import { buildModelTuning } from "./openAiModelCapabilities.js";
 import {
   ASK_REJECTION_CHANNELS,
@@ -661,6 +663,10 @@ export async function askQuestionUsingDocuments(
     isSourceAvailable = isDocumentFileAvailable,
     retrieveChunks = retrieveRelevantChunks,
     rewriteQuestion = rewriteQuestionFromOpenAi,
+    // N5 P3: the owner's variant details and each chunk's stored entry scope,
+    // read for the verifier's applicability step. Injectable, like the rest.
+    loadApplicabilityProfile = getApplicabilityProfile,
+    loadEntryScopes = loadChunkEntryScopes,
   } = {}
 ) {
   // One lookup per document per request; injectable so tests and evals can
@@ -843,7 +849,9 @@ export async function askQuestionUsingDocuments(
     retrievedChunks = floor.chunks;
   }
 
-  const chunks = retrievedChunks;
+  // Each chunk also carries its stored entry scope (N5 P3), for the verifier
+  // alone: the model context is built from other fields and does not change.
+  const chunks = withChunkEntryScopes(retrievedChunks, loadEntryScopes);
 
   if (!chunks.length) {
     return finalize({
@@ -902,7 +910,10 @@ export async function askQuestionUsingDocuments(
 
     // Server-side verification: every quote must really be in the chunk it
     // names, and every unit-bearing number must be present in that quote.
-    const verified = verifyEvidence(raw, chunks);
+    // ...and every accepted specification must be printed for the owner's
+    // engine or for none (N5 P3). The profile is read per request, so a code
+    // saved in Settings applies to the next question.
+    const verified = verifyEvidence(raw, chunks, { applicabilityProfile: loadApplicabilityProfile() });
     // Kept for the metrics channel. Without this the ONLY record that a claim
     // was verified and thrown out lived inside this function and died with it,
     // so a false rejection in production was indistinguishable from a document

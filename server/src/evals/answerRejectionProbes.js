@@ -27,7 +27,9 @@ import {
   extractSpecNumbers,
   quoteRows,
   sourceLabel,
+  verifyEvidence,
 } from "../services/askEvidenceContract.js";
+import { EMPTY_APPLICABILITY_PROFILE } from "../services/vehicleApplicabilityProfile.js";
 
 /**
  * An impossible torque figure. Chosen so it cannot collide with a real value in
@@ -190,6 +192,73 @@ function findTwoRowEvidence(chunks) {
   return null;
 }
 
+/** Engine codes a probe may name; the corpus prints both. */
+const PROBE_ENGINES = ["2ZR-FE", "2AZ-FE"];
+
+// Anything engine-code shaped, read or not ("2ZR-FE", "2A2-FE", "1.8L (2ZR-FE)").
+const ENGINE_CODE_SHAPE = /[0-9][A-Z0-9]{2}\s*-?\s*F\s?E\b/i;
+// The same, with the "engine:" label a row may carry, for taking it OUT of a claim.
+const ENGINE_LABEL = /[0-9][A-Z0-9]{2}\s*-?\s*F\s?E\b\s*(?:engine\b)?\s*:?\s*/gi;
+
+/**
+ * Whole sentences of a chunk that print a specification, short enough to
+ * quote -- each followed by its table rows on their own, because a run of rows
+ * with no full stop between them reads as one long "sentence".
+ */
+function specificationSentences(text) {
+  return String(text || "")
+    .split(/(?<=[.;])\s+/)
+    .map((sentence) => sentence.trim().replace(/[.;]$/, ""))
+    .flatMap((sentence) => [
+      sentence,
+      ...quoteRows(sentence).map((row) => sentence.slice(row.labelStart, row.end).trim()),
+    ])
+    .filter((sentence) => sentence.length >= 12 && sentence.length <= 240 && extractSpecNumbers(sentence).length);
+}
+
+/**
+ * A claim that clears every check before the applicability step and is then
+ * refused for `reason` WHATEVER the owner's saved engine code is: the claim
+ * names an engine, so the verdict turns on the source alone.
+ *
+ *   wrong_variant       the source scopes the figure to one engine and the
+ *                       claim names the other
+ *   variant_unresolved  the claim names an engine the source never scopes
+ *                       the figure to
+ *
+ * The quote is one sentence of the retrieved chunk, whole; the claim is that
+ * sentence behind "For the <engine>,", with any engine label the sentence
+ * prints taken out (so it names one engine). Each candidate is checked with
+ * the real verifier on its own chunk under an UNKNOWN profile before it is
+ * used, so the probe can only return a claim whose first rejection is the one
+ * it is named for.
+ */
+function findEngineNamingEvidence(chunks, reason) {
+  for (const [index, chunk] of chunks.entries()) {
+    for (const sentence of specificationSentences(chunk?.chunkText)) {
+      // An unscoped claim needs a sentence that names no engine at all.
+      if (reason === "variant_unresolved" && ENGINE_CODE_SHAPE.test(sentence)) {
+        continue;
+      }
+
+      for (const engine of PROBE_ENGINES) {
+        const claim = `For the ${engine}, ${sentence.replace(ENGINE_LABEL, "").trim()}.`;
+        const result = verifyEvidence(
+          { documentSupported: [{ claim, sourceId: "S1", evidenceQuote: sentence }], generalGuidance: [], gaps: [] },
+          [chunk],
+          { applicabilityProfile: EMPTY_APPLICABILITY_PROFILE }
+        );
+
+        if (result.rejected.length === 1 && result.rejected[0].reason === reason) {
+          return { sourceId: sourceLabel(index), quote: sentence, claim };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
 const PROBES = {
   /**
    * A real source, a real verbatim quote, and an invented specification.
@@ -339,6 +408,51 @@ const PROBES = {
       documentSupported: [
         { claim: evidence.claim, sourceId: evidence.sourceId, evidenceQuote: evidence.quote },
       ],
+      generalGuidance: [],
+      gaps: [],
+    };
+  },
+
+  /**
+   * A real figure, quoted whole, presented as one engine's when the manual
+   * prints it for the other (N5 P3) -- the audit's 2026-11-28 reproduction.
+   * Asked about a two-engine table, so the retrieved evidence holds a figure
+   * the tagger scopes to an engine; the claim names the other one.
+   */
+  wrong_variant: (chunks) => {
+    const evidence = findEngineNamingEvidence(chunks, "wrong_variant");
+
+    if (!evidence) {
+      throw new Error(
+        "wrong_variant probe: no figure in the retrieved evidence is printed for one engine, " +
+          "so no claim could name the other"
+      );
+    }
+
+    return {
+      documentSupported: [{ claim: evidence.claim, sourceId: evidence.sourceId, evidenceQuote: evidence.quote }],
+      generalGuidance: [],
+      gaps: [],
+    };
+  },
+
+  /**
+   * A real figure, quoted whole, presented as one engine's when the cited text
+   * names no engine for it (N5 P3): the claim asserts applicability the source
+   * does not state.
+   */
+  variant_unresolved: (chunks) => {
+    const evidence = findEngineNamingEvidence(chunks, "variant_unresolved");
+
+    if (!evidence) {
+      throw new Error(
+        "variant_unresolved probe: no unscoped specification sentence in the retrieved evidence " +
+          "cleared every earlier check"
+      );
+    }
+
+    return {
+      documentSupported: [{ claim: evidence.claim, sourceId: evidence.sourceId, evidenceQuote: evidence.quote }],
       generalGuidance: [],
       gaps: [],
     };

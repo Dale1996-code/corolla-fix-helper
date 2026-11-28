@@ -36,6 +36,12 @@ const EVIDENCE_ID_PATTERN = /^ask_ev_v1_[a-f0-9]{24}$/;
 const SOURCE_LABEL_PATTERN = /^S\d{1,4}$/;
 
 /**
+ * Applicability verdicts an ACCEPTED claim can carry (N5 P3). `other_variant`
+ * is never among them: such a claim is rejected, not shown.
+ */
+export const APPLICABILITY_VERDICTS = Object.freeze(["applies", "not_stated", "unresolved"]);
+
+/**
  * Declarative description of the response, kept beside the validator so the two
  * cannot drift. This is documentation that a machine can read (docs/api.md
  * renders the same contract for humans); the validator below is the enforcement.
@@ -112,6 +118,19 @@ export const ASK_RESPONSE_SCHEMA = Object.freeze({
         // decision D1). Empty when the claim states no specification; optional
         // so a response from before the field existed still validates.
         printedFigures: { type: "array", items: { type: "string", minLength: 1 } },
+        // Which engine the cited text prints the claim for (N5 P3). `applies`
+        // carries that engine; `not_stated` (the source names none) and
+        // `unresolved` (only a claim with no figure) carry null. Optional, so a
+        // response from before the field existed still validates.
+        applicability: {
+          type: "object",
+          additionalProperties: false,
+          required: ["verdict", "engine"],
+          properties: {
+            verdict: { type: "string", enum: APPLICABILITY_VERDICTS },
+            engine: { type: ["string", "null"] },
+          },
+        },
       },
     },
     // The sanitized rejection record. Exactly these five fields: the verifier's
@@ -248,6 +267,10 @@ function checkEvidence(evidence, errors) {
           errors.push(`${path}.printedFigures: item_not_a_non_empty_string`);
         }
       }
+
+      if (item.applicability !== undefined) {
+        checkApplicability(item.applicability, `${path}.applicability`, errors);
+      }
     });
   }
 
@@ -255,6 +278,28 @@ function checkEvidence(evidence, errors) {
     if (Array.isArray(evidence[field]) && evidence[field].some((item) => typeof item !== "string")) {
       errors.push(`evidence.${field}: item_not_a_string`);
     }
+  }
+}
+
+/** An accepted claim's applicability: a known verdict, and an engine only with `applies`. */
+function checkApplicability(applicability, path, errors) {
+  if (!isPlainObject(applicability)) {
+    errors.push(`${path}: not_an_object`);
+    return;
+  }
+
+  for (const field of Object.keys(applicability)) {
+    if (field !== "verdict" && field !== "engine") {
+      errors.push(`${path}.${field}: unexpected_field`);
+    }
+  }
+
+  if (!APPLICABILITY_VERDICTS.includes(applicability.verdict)) {
+    errors.push(`${path}.verdict: unknown_verdict`);
+  }
+
+  if (applicability.verdict === "applies" ? !isNonEmptyString(applicability.engine) : applicability.engine !== null) {
+    errors.push(`${path}.engine: does_not_match_verdict`);
   }
 }
 

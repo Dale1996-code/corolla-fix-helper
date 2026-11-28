@@ -19,8 +19,11 @@ import { createHash } from "node:crypto";
 // re-extraction (documentChunkService rebuilds them), so a row id in a model
 // reply would be meaningless the moment a document is re-extracted.
 //
-// This module imports only Node's built-in crypto helper. The identifier it
-// creates is server-owned; the model never supplies it.
+// It imports Node's built-in crypto helper and two pure leaves for the vehicle
+// applicability step (N5 P3): the check itself and the owner-profile shape. The
+// identifier it creates is server-owned; the model never supplies it.
+import { judgeClaimApplicability, readEntryScope } from "./evidenceApplicability.js";
+import { EMPTY_APPLICABILITY_PROFILE } from "./vehicleApplicabilityProfile.js";
 
 /** Max claims/guidance/gaps we will accept, so a runaway reply stays bounded. */
 const MAX_ITEMS = 40;
@@ -3477,9 +3480,98 @@ export const ASK_REJECTION_REASONS = Object.freeze([
   "unrecognized_figure",
   "subject_mismatch",
   "row_mismatch",
+  "wrong_variant",
+  "variant_unresolved",
   "unsourced_specification",
   "unsourced_gap_specification",
 ]);
+
+/**
+ * Where the CHUNK prints each figure the claim states, for the applicability
+ * step (N5 P3): every placement of the quote in the chunk (as
+ * quoteAppearsInChunk places it), and inside each placement every printing the
+ * numeric check would accept -- narrowed, in a multi-row quote, to the rows that
+ * name the claim's part under its conditions, as checkClaimRow reads them. Also
+ * returns each placement's own span, for a claim with no figure. Chunk offsets
+ * are raw offsets into `chunkText`, the text the tagger reads.
+ *
+ * @returns {{ positions: number[], spans: Array<{ start: number, end: number }>, isSpecification: boolean }}
+ */
+function claimChunkPlacements(claimText, evidenceText, chunkText) {
+  const specs = extractSpecNumbers(claimText);
+  const quote = collapseWithIndex(evidenceText);
+  const chunk = collapseWithIndex(chunkText);
+  const needle = quote.text.toLowerCase();
+  const haystack = chunk.text.toLowerCase();
+  const isSpecification = specs.length > 0;
+
+  if (!needle || needle.length !== quote.text.length || haystack.length !== chunk.text.length) {
+    return { positions: [], spans: [], isSpecification };
+  }
+
+  // Figure offsets in the RAW quote, then in the collapsed quote.
+  const evidence = String(evidenceText || "");
+  const evidenceNumbers = allNumbersIn(evidence);
+  const evidenceSpecs = readSpecs(evidence);
+  const headerUnits = headerUnitsIn(evidence);
+  const cutOff = cutOffUnitCell(evidence, chunkText);
+  const unitCells = [...(cutOff ? [{ ...cutOff, cut: true }] : []), ...unitColumnCells(evidence)];
+  let figureOffsets = specs.flatMap((spec) =>
+    claimFigurePositions(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells)
+  );
+
+  const rows = quoteRows(evidence);
+  if (isSpecification && rows.length >= 2) {
+    const subject = parseClaimSubject(claimText);
+    const named = rowsHoldingFigures(specs, rows, evidence).filter(
+      (row) =>
+        (!subject.length || rowNamesSubject(rows, row, subject, claimText)) &&
+        rowConditionsAgree(rows, row, claimText, subject)
+    );
+    if (named.length) {
+      figureOffsets = figureOffsets.filter((offset) =>
+        named.some((row) => offset >= rows[row].start && offset < rows[row].end)
+      );
+    }
+  }
+
+  const collapsedFigures = [...new Set(figureOffsets)]
+    .map((offset) => quote.rawIndex.indexOf(offset))
+    .filter((index) => index >= 0);
+  const positions = [];
+  const spans = [];
+
+  for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
+    if (!startsOnBoundary(haystack, at, needle) || !endsOnBoundary(haystack, at + needle.length, needle)) {
+      continue;
+    }
+
+    spans.push({ start: chunk.rawIndex[at], end: chunk.rawIndex[at + needle.length - 1] + 1 });
+    for (const index of collapsedFigures) {
+      positions.push(chunk.rawIndex[at + index]);
+    }
+  }
+
+  return { positions, spans, isSpecification };
+}
+
+/** The gap line for a claim the applicability step refused. Never a figure. */
+function applicabilityGapLabel(applicability) {
+  if (applicability.reason === "wrong_variant") {
+    return applicability.otherEngine
+      ? `Unverified (the manual gives this for another engine, ${applicability.otherEngine})`
+      : "Unverified (the manual gives this for another engine)";
+  }
+
+  switch (applicability.detail) {
+    case "owner_engine_unknown":
+      return "Unverified (the manual gives this for one engine only, and your engine code is not set in Settings, Variant details)";
+    case "claim_engine_not_stated":
+      return "Unverified (the cited text does not say which engine this is for)";
+    default:
+      return "Unverified (the cited text does not make clear which engine this is for)";
+  }
+}
 
 /** The channel of the model's reply a rejected item came from. */
 export const ASK_REJECTION_CHANNELS = Object.freeze([
@@ -3502,10 +3594,16 @@ export const ASK_REJECTION_CHANNELS = Object.freeze([
  * values that failed verification, so anything shipping this off the server must
  * sanitize first — see buildRejectedMetrics in aiAnswerService.js.
  *
+ * The last step, vehicle applicability (N5 P3, evidenceApplicability.js), reads
+ * the owner's engine from `applicabilityProfile` -- unknown when omitted, which
+ * makes every figure the manual scopes to an engine unresolved -- and each
+ * chunk's stored entry scope from its `scopeAtStart` / `scopeVersion` fields.
+ *
  * @param {{ documentSupported: any[], generalGuidance: string[], gaps: string[], droppedClaimCount?: number }} validated
  * @param {any[]} chunks - retrieval order; index maps to S1..Sn
+ * @param {{ applicabilityProfile?: import("./vehicleApplicabilityProfile.js").ApplicabilityProfile }} [options]
  */
-export function verifyEvidence(validated, chunks) {
+export function verifyEvidence(validated, chunks, { applicabilityProfile = EMPTY_APPLICABILITY_PROFILE } = {}) {
   const byLabel = new Map(chunks.map((chunk, index) => [sourceLabel(index), { chunk, index }]));
   const supported = [];
   const gaps = [];
@@ -3665,6 +3763,36 @@ export function verifyEvidence(validated, chunks) {
       continue;
     }
 
+    // Last: which engine the manual prints this for (N5 P3). It runs after
+    // every other check, so it can only remove a claim they accepted.
+    const placements = claimChunkPlacements(claim.claim, claim.evidenceQuote, mapped.chunk.chunkText);
+    const applicability = judgeClaimApplicability({
+      claimText: claim.claim,
+      chunkText: mapped.chunk.chunkText,
+      entryScope: readEntryScope(mapped.chunk.scopeAtStart, mapped.chunk.scopeVersion).scope,
+      isSpecification: placements.isSpecification,
+      positions: placements.positions,
+      spans: placements.spans,
+      profile: applicabilityProfile,
+    });
+
+    if (!applicability.accept) {
+      rejected.push({
+        ...origin,
+        claim: claim.claim,
+        reason: applicability.reason,
+        detail: applicability.detail,
+      });
+      gaps.push(
+        `${applicabilityGapLabel(applicability)}: ${gapClaimText(
+          claim.claim,
+          claim.evidenceQuote,
+          mapped.chunk.chunkText
+        )}`
+      );
+      continue;
+    }
+
     supported.push({
       evidenceId: createEvidenceId({
         documentId: mapped.chunk.documentId,
@@ -3681,6 +3809,12 @@ export function verifyEvidence(validated, chunks) {
       // quote it comes from, it shows the owner what was compared; it does not
       // make the claim correct.
       printedFigures: numeric.printedFigures,
+      // Which engine the cited text prints this for (N5 P3): `applies` names
+      // the owner's engine as the source states it; `not_stated` means the
+      // source names none -- never that it applies; `unresolved` reaches here
+      // only for a claim with no figure. It says what the page prints, not
+      // that the claim is right for the car.
+      applicability: { verdict: applicability.verdict, engine: applicability.engine },
       documentId: mapped.chunk.documentId,
       documentTitle: mapped.chunk.documentTitle,
       originalFilename: mapped.chunk.originalFilename,

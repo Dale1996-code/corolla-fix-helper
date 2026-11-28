@@ -5,10 +5,11 @@
 // text alone, which variant each stretch of a page is scoped to, so a figure can
 // later be judged against the owner's vehicle profile.
 //
-// It CLASSIFIES ONLY. Nothing here filters retrieval, rejects a claim, or changes
-// what Ask or the Repair Planner returns; that enforcement is a later phase (P3,
-// P4). applicabilityNotEnforced.test.js fails if a retrieval, verification, or
-// planner module starts importing this one without that deliberate change.
+// It CLASSIFIES ONLY. Nothing here filters retrieval or rejects a claim. Since
+// N5 P3 the Ask verifier's last step (the applicability check) reads these
+// scopes to refuse another engine's figure; retrieval (P4) and the Repair
+// Planner (P6) still do not. applicabilityNotEnforced.test.js fails if any other
+// module starts importing this one without that deliberate change.
 //
 // Fail-closed by construction. Where the text is ambiguous -- a legend, two codes
 // side by side, a code nobody has seen in this corpus -- the region is marked
@@ -45,7 +46,7 @@ export const KNOWN_ENGINE_CODES = Object.freeze([
 export const PLANT_VALUES = Object.freeze(["TMC", "NUMMI", "TMMC", "TMMT"]);
 
 /**
- * @typedef {"article_title"|"diagram_title"|"inline_for"|"row_label"|"link"|"legend"|"column_header"|"unknown_code"} MarkerKind
+ * @typedef {"article_title"|"diagram_title"|"inline_for"|"row_label"|"link"|"legend"|"column_header"|"unknown_code"|"inherited_block"} MarkerKind
  * @typedef {{ axis: "engine"|"plant", kind: MarkerKind, value: string|null, exclude: boolean, start: number, end: number }} ScopeMarker
  * @typedef {null | { value: string, exclude: boolean, kind: MarkerKind } | { unresolved: true, kind: MarkerKind }} AxisScope
  * @typedef {{ engine: AxisScope, plant: AxisScope }} Scope
@@ -321,11 +322,20 @@ export function findScopeMarkers(text) {
  *      this layer is handed to the next page (`carryOut`); an article line
  *      resets it even when its title names no variant.
  *
+ * `entry` is for text that starts mid-page -- one stored chunk -- and is the
+ * scope in effect at its first word (the entry scope P2 stores per chunk). Unlike `carryIn`,
+ * which hands one page's title to the next, it seeds every layer: an inherited
+ * block or row label stays in force until the first thing that would end it,
+ * and an inherited legend or column header until the end of the text. The
+ * stored scope records only the layer that was in force, not the title under
+ * it, so when an inherited block ends the title it falls back to is unknown and
+ * reads as unresolved (never as "no engine"). Omitted, nothing changes.
+ *
  * @param {string} text
- * @param {{ carryIn?: Scope }} [options]
+ * @param {{ carryIn?: Scope, entry?: Scope | null }} [options]
  * @returns {{ segments: ScopeSegment[], carryOut: Scope, markers: ScopeMarker[] }}
  */
-export function resolveSegments(text, { carryIn = EMPTY_SCOPE } = {}) {
+export function resolveSegments(text, { carryIn = EMPTY_SCOPE, entry = null } = {}) {
   const source = String(text || "");
   const blanked = blankAccountHeader(source);
   const markers = findScopeMarkers(source);
@@ -429,10 +439,12 @@ export function resolveSegments(text, { carryIn = EMPTY_SCOPE } = {}) {
 
   // Only a title's scope crosses a page -- including an unresolved title.
   const readCarry = (axisScope) => (axisScope && BASE_KINDS.has(axisScope.kind) ? axisScope : null);
-  const state = {
-    engine: { base: readCarry(carryIn.engine), overlay: null, unresolved: null, mixed: false },
-    plant: { base: readCarry(carryIn.plant), overlay: null, unresolved: null, mixed: false },
-  };
+  const state = entry
+    ? { engine: seedLayer(entry.engine), plant: seedLayer(entry.plant) }
+    : {
+        engine: { base: readCarry(carryIn.engine), overlay: null, unresolved: null, mixed: false },
+        plant: { base: readCarry(carryIn.plant), overlay: null, unresolved: null, mixed: false },
+      };
   /** @returns {Scope} */
   const current = () => ({
     engine: state.engine.unresolved || state.engine.overlay || state.engine.base,
@@ -463,6 +475,33 @@ export function resolveSegments(text, { carryIn = EMPTY_SCOPE } = {}) {
     carryOut: { engine: carryBase(state.engine), plant: carryBase(state.plant) },
     markers,
   };
+}
+
+/**
+ * The layers of one axis at the start of a chunk, rebuilt from the one scope
+ * that was in force there (see `entry` in resolveSegments). A title is a base;
+ * a block or row label is an overlay over a title nobody recorded; a legend,
+ * column header, or unreadable code is unresolved to the end of the text, as it
+ * is on the page.
+ *
+ * @param {AxisScope | undefined} axisScope
+ */
+function seedLayer(axisScope) {
+  const layer = { base: /** @type {AxisScope} */ (null), overlay: /** @type {AxisScope} */ (null), unresolved: /** @type {AxisScope} */ (null), mixed: false };
+
+  if (!axisScope) {
+    return layer;
+  }
+  if (BASE_KINDS.has(axisScope.kind)) {
+    layer.base = axisScope;
+  } else if (OVERLAY_KINDS.has(axisScope.kind) && "value" in axisScope) {
+    layer.overlay = axisScope;
+    layer.base = { unresolved: true, kind: "inherited_block" };
+  } else {
+    layer.unresolved = "unresolved" in axisScope ? axisScope : { unresolved: true, kind: axisScope.kind };
+  }
+
+  return layer;
 }
 
 /**

@@ -5412,3 +5412,90 @@ under the right unit all verified. Base `2b90e4b`; no model call, no prompt, ret
   several rows.
 - A cut-off unit outside the quote's header units cannot verify a claim in it: "35 in-lbf" against a quote
   that stops before `in.*lbf` is still refused (the safe direction).
+
+## 2026-11-28 — N5 P3: Ask refuses a figure the manual prints for another engine
+
+Found by the 2026-11-28 TODO-test audit (`docs/evals/todo-test-audit-2026-11-28.md`, "Found during the
+audit"): Ask verified **"For the 2ZR-FE, the oil drain plug torque is 40 N·m"** against a quote reading
+"2AZ-FE engine: oil drain plug 40 N·m". Base `52468f8` (after N4-U, #209). No model call, prompt,
+retrieval, or embedding change.
+
+### Root cause
+
+No step of `verifyEvidence` read applicability. The N5 tagger (`applicabilityScope.js`, P1) and each
+chunk's stored entry scope (P2) existed, but nothing consulted them, by design, until this phase.
+Engine codes are names to every earlier check (`unrecognized_figure` exempts them, and they are not in
+the row-condition vocabulary), so a quote naming the other engine passed quote, number, subject, row,
+and condition checks alike. The same held for an article titled "(2AZ-FE)" quoted without its heading,
+a "(for 2AZ-FE)" block, an "Except 2ZR-FE" row, a two-engine column header, and an OCR-garbled code.
+
+### What changed
+
+- `evidenceApplicability.js` (pure leaf, imports only the tagger): `judgeClaimApplicability` reads the
+  engine scope at each place the chunk prints the claim's figure, seeded with the chunk's stored entry
+  scope when its version is current, and compares it with the saved engine code and with any engine
+  the claim names. Four verdicts: `applies`, `not_stated`, `unresolved`, `other_variant`.
+- `verifyEvidence` calls it last; `claimChunkPlacements` finds the figure's chunk offsets from the same
+  comparison the numeric check uses, narrowed in a multi-row quote to the claim's own rows. Two reasons:
+  `wrong_variant` and `variant_unresolved`. Accepted claims carry `applicability: { verdict, engine }`.
+- `resolveSegments` gains an `entry` option (seeds every layer from a stored entry scope; when an
+  inherited block ends, its unknown title reads `unresolved`). Default behaviour and `scope-v1` unchanged.
+- `aiAnswerService` reads the engine code per request (`vehicleService.getApplicabilityProfile`) and
+  the stored scopes by chunk id after retrieval (`chunkEntryScopeService.js`); retrieval's queries and
+  the model context are untouched. Captures record the profile so `eval:replay` judges the same way.
+
+### Tests (synthetic text only)
+
+- 27 oracle rows `N5-AP-*` (20 must-reject, 7 controls): every must-reject row is **accepted at
+  `52468f8` and rejected now for an applicability reason**; every control is accepted at both.
+- 19 unit tests (`evidenceApplicability.test.js`), 6 Ask contract tests, 3 response-contract tests, 3
+  probe tests, 3 capture/replay tests; the two N5 guards were widened to the Ask verifier only, and the
+  runtime guard now proves retrieval, the planner, and the model context unchanged under four column
+  states, and Ask changed only by a current-version scope.
+- Mutation check: disabling row narrowing, entry seeding, the inherited-block fallback, the claim-engine
+  check, the unknown-owner rule, best-placement selection, the version gate, the statement rule, or the
+  call itself each fails at least one test (1 to 28).
+- `npm run eval:replay` 0 of 9 verdicts changed; `eval:planner:replay` 0 of 11; `eval:retrieval` 12/12.
+
+### Measured (2026-11-28 `VACUUM INTO` snapshot, 20,447 chunks, read-only; scopes filled on a copy)
+
+The live library has **no engine code saved** and had not applied migration 008; the copy was
+backfilled (20,447 of 20,447 tagged at `scope-v1`: entry scope not stated 19,757, 2ZR-FE 580, 2AZ-FE 65,
+unresolved 45). Probe: every sentence (and each table row of it) printing a specification, quoted whole
+and used as its own claim.
+
+| | Engine code 2ZR-FE | No engine code |
+| --- | --- | --- |
+| Self-quoting claims the verifier accepted before | 33,567 | 33,567 |
+| Newly refused | **243 (0.72%)** | **1,346 (4.0%)** |
+| — another engine's figure (`other_engine`) | 136 | — (reads `owner_engine_unknown`) |
+| — ambiguous scope (`scope_unresolved`) | 52 | 52 |
+| — claim names an engine the figure is not scoped to | 54 | 54 |
+| — claim contradicts the source's engine | 1 | 1 |
+| — owner engine unknown | — | 1,239 |
+| Still accepted, `applies` / `not_stated` | 1,103 / 32,221 | 0 / 32,221 |
+
+- **The 136** are the intended catches, hand-read: the A/C compressor block "(for 2AZ-FE)" (design S2,
+  values partly equal to the 2ZR-FE block, refused by design), the alignment table's 2AZ-FE rows (S1).
+- **The 52** sit on wiring-diagram pages behind a variant legend or an unreadable code; most are fuse
+  ratings. These are the fail-closed cost: legitimate figures lost where the page cannot be paired.
+- **The 54** are probe artefacts: the self-quoted sentence itself prints an engine code — inside a
+  bracketed link ("[ 2ZR-FE ENGINE CONTROL … ]"), a diagram garble read as a code, or a "(for 2ZR-FE)"
+  after the figure that belongs to the next step. A model claim would only look like this if it copied
+  the code; then the refusal is correct (the source does not scope the figure to it).
+- **Chunk-level vs whole-page scope** at every printed figure: 50,296 of 50,302 agree; the 6 others are
+  the inherited-block fallback reading `unresolved` where the page reads no engine (fail-closed).
+- Probe outputs quoting real text stayed in the session scratch folder; the snapshot and its copy were
+  deleted afterwards.
+
+### What this does not establish
+
+- How the model's own claims fare: no Ask capture exists, and `eval:answers` / `eval:capture` are paid.
+  The main recall risk is a model writing "For the 2ZR-FE, …" for a figure the page does not scope (it is
+  refused, `claim_engine_not_stated`); the vehicle designation "1.8L 2ZR-FE" is not counted.
+- With **no engine code saved**, which is the live library today, every engine-scoped specification is
+  refused (1,103 more claims than with 2ZR-FE saved) — deliberate (design §6.3), and fixed by the owner
+  saving the code. Until the backfill runs, a chunk cannot see a block or title that began before it.
+- Not read, so `not_stated` and accepted as before: a block continued over a page break, an engine in a
+  heading without parentheses past the next numbered step, an engine label after its figure,
+  "(2.4L)/(1.8L)" labels, and prose. The planner (P6) and retrieval (P4) do not apply the check.
