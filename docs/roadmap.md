@@ -229,7 +229,7 @@ this alone.
 | N2.5 | Enforce T4 safety-system defeat refusal | **Done** | Slight increase (one leaf module) |
 | N3 | Repair history and maintenance records | **Done** | Increase (two migrations, one page) |
 | N4 | Close the two named evidence gaps | High — in progress | Slight increase |
-| N5 | Applicability: say which variant a spec belongs to | High — **in progress** (P0–P2 done; classify and store only) | Slight increase |
+| N5 | Applicability: say which variant a spec belongs to | High — **in progress** (P0–P3 done; the Ask verifier refuses another engine's figure) | Slight increase |
 | N6 | Retire dormant flags and the legacy Ask path | Medium | **Reduces** |
 | N7 | Stop the four pages downloading the whole library | **Done**, except two unset budgets (response time, import throughput) | Slight increase |
 | N8 | Document-health report | High — **in progress** (slice 1 done) | Slight increase |
@@ -592,13 +592,52 @@ P0–P6, one PR each.
   20,447 chunks tagged, every embedding byte-identical, zero API calls (applying it to the live library is a separate step: the command is a dry run by default, and the app should be stopped and a backup taken first). **Still nothing reads
   it.**
 
-*Remaining, per the design's section 7:* P3 checks the scope in the Ask verifier, reported in
-shadow first and enforced only after; P4 keeps other-variant chunks out of retrieval and
-labels scope in the prompt and the answer; P5 takes the other axes (plant, VSC,
-transmission, Smart Key) one at a time; P6 gives the Repair Planner the same check. P3 must first settle the five residual risks the P1 review recorded in
-the design. Its acceptance test replays captured answers offline with `npm run eval:replay`
-(audit Stage 1b, PR #159), and it needs a capture taken after P2: one taken before P2 has no
-scope field to replay a check against.
+- **P3 — Ask verifier check. Done (November 2026, branch `claude/n5-applicability-verification`,
+  not yet merged).** The 2026-11-28 TODO audit reproduced the defect: Ask verified "For the
+  2ZR-FE, the oil drain plug torque is 40 N·m" against a quote reading "2AZ-FE engine: oil drain
+  plug 40 N·m". `verifyEvidence` now ends with an applicability step
+  (`services/evidenceApplicability.js`): it reads which engine the cited chunk prints the
+  claim's figure for, at the figure's own position and in the claim's own table row, seeded with
+  the chunk's stored entry scope, and compares it with the engine code saved in Settings →
+  Variant details and with any engine the claim names. Another engine's figure is refused
+  (`wrong_variant`); an ambiguous one, or any engine-scoped figure while no engine code is saved,
+  is refused too (`variant_unresolved`); an unmarked figure is still accepted but reported as
+  `not_stated`, never as applying. Each accepted claim carries `applicability` in the API. It
+  runs after every other check, so it can only reject more; retrieval, the planner, and what the
+  model is shown are unchanged. **Shadow step replaced by an offline measurement** (no Ask
+  capture exists, and taking one is paid): on a `VACUUM INTO` copy of the library, of 33,567
+  self-quoting specification sentences the verifier already accepted, 243 (0.72%) are newly
+  refused with the engine code set to 2ZR-FE — 136 another engine's figure, 52 on diagram pages
+  behind a variant legend or unreadable code, 54 probe artefacts, 1 contradiction — and 1,346
+  with no engine code saved; chunk-level scope reading agreed with whole-page reading at 50,296 of
+  50,302 figures, the other 6 failing closed. See the iteration log. **Owner actions:** save the
+  engine code in Settings (it is unset in the live library, so until then every engine-scoped
+  specification is refused), and run the backfill (decision 9), without which a chunk is judged
+  by its own text and cannot see a block or title that began before it.
+  **Independent review (Codex, 2026-11-28) and remediation (2026-11-29):** four bypasses fixed
+  test-first on the same branch — an engine named in passing no longer opens a row (a
+  "mention", tagger `scope-v2`), an engine a claim names after "1.8L" is compared, an
+  exclusion reports the owner's engine and the excluded one apart (`excludedEngine`, checked
+  by the response contract), and an instruction quoted with another engine's heading, or
+  running into that engine's block, is refused. A stored scope is trusted only when every value
+  is one the tagger writes. The Ask page now shows, beside each verified claim, which engine its
+  cited text gives it for, or that it names none. On the snapshot copy, no specification
+  verdict changed and 306 of 36,687 instruction quotes are newly refused, each printing another
+  engine's text. Findings, dispositions, and limits:
+  `docs/evals/n5-p3-independent-review-2026-11-28.md`.
+
+*Remaining, per the design's section 7:* P4 keeps other-variant chunks out of retrieval and
+labels scope in the prompt (the per-claim UI line for `applicability` landed with the P3
+review remediation); P5 takes
+the other axes (plant, VSC, transmission, Smart Key) one at a time; P6 gives the Repair Planner
+the same check (the audit's group G rows, `N5-P6-*`). Of the five residual risks the P1 review
+recorded, one is settled (P3 does not reuse the label sampler's unit pattern), one is unchanged
+and absent from the current library (a lost article line), and three are documented, not fixed:
+a block continued over a page break, an engine named in an unparenthesized heading past the next
+numbered step, and "(2.4L)/(1.8L)" size labels (design §7). Each reads `not_stated` and is
+accepted, as every claim was before P3.
+A paid `eval:answers` run (owner approval) is still owed to observe the model's own claims; the
+measurement above uses the manual's sentences as claims.
 
 **N6 — Retire dormant flags and the legacy Ask path.**
 *Problem it solves:* three code paths are being maintained for no current benefit. Decide
@@ -901,8 +940,14 @@ These block or reshape items above and cannot be answered from the repository.
    and signed off which are essential (Phase 4 Stage B). Covering them is still not proof that
    a plan is complete.
 9. **When to apply the N5 scope backfill to the live library.** The command is
-   `npm run backfill:applicability -- --apply`; stop the app and take a backup first. Nothing
-   reads the scope yet, so no feature waits on it, but **N5**'s P3 measurements do.
+   `npm run backfill:applicability -- --apply`; stop the app and take a backup first. Since
+   **N5** P3 the Ask verifier reads it, and only a scope stored under the current tagger rules
+   (`scope-v2` since the P3 review; a `scope-v1` row is stale and re-tagged by the same
+   command): until it runs, each chunk is judged by its own text, so
+   a later page of a 2AZ-FE article, or a later chunk inside a "(for 2AZ-FE)" block, is read as
+   naming no engine and its figure is accepted as `not_stated` (as before P3). Related: the
+   engine code in Settings → Variant details is also unset; until it is saved, every
+   engine-scoped specification is refused.
 
 ## 7. Standing rules this project already earned
 

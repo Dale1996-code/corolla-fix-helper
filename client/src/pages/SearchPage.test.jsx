@@ -2225,3 +2225,82 @@ test("a claim with no printed figure, or none that is in its quote, shows no fig
     expect(within(item).queryByText("Manual prints:"), claim).not.toBeInTheDocument();
   }
 });
+
+// ---- Which engine the cited text gives a claim for (N5, PR #210 review 5) ----
+//
+// The server reports, per accepted claim, whether the cited text names the
+// owner's engine for it. A claim whose source names no engine is still shown --
+// most of the library names none -- but with its own line saying so, beside
+// the claim, rather than only the general note above the list. Synthetic text.
+
+const ENGINE_LINE = /^Engine:/;
+
+function engineLine(item) {
+  return within(item).getByText(ENGINE_LINE);
+}
+
+test("each verified claim says which engine its cited text gives it for", async () => {
+  const askSection = await askAndGetSection(
+    printedFiguresPayload([
+      {
+        claim: "The hub nut torque is 103 N*m.",
+        applicability: { verdict: "applies", engine: "2ZR-FE", excludedEngine: null },
+      },
+      {
+        claim: "Tighten the hub nut to 76 ft-lbs.",
+        applicability: { verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" },
+      },
+      {
+        claim: "Use a new hub nut.",
+        applicability: { verdict: "not_stated", engine: null, excludedEngine: null },
+      },
+      {
+        claim: "Stake the hub nut.",
+        applicability: { verdict: "unresolved", engine: null, excludedEngine: null },
+      },
+    ]),
+    "What is the hub nut torque?"
+  );
+
+  expect(engineLine(await claimItem(askSection, "The hub nut torque is 103 N*m."))).toHaveTextContent(
+    "Engine: the cited text gives this for the 2ZR-FE."
+  );
+  expect(engineLine(await claimItem(askSection, "Tighten the hub nut to 76 ft-lbs."))).toHaveTextContent(
+    "Engine: the cited text gives this for every engine except the 2AZ-FE."
+  );
+  expect(engineLine(await claimItem(askSection, "Use a new hub nut."))).toHaveTextContent(
+    "Engine: the cited text does not say which engine this is for. Check that the page covers your engine."
+  );
+  expect(engineLine(await claimItem(askSection, "Stake the hub nut."))).toHaveTextContent(
+    "Engine: the cited text does not make clear which engine this is for. Check that the page covers your engine."
+  );
+});
+
+test("a missing or inconsistent engine field never reads as a match", async () => {
+  const askSection = await askAndGetSection(
+    printedFiguresPayload([
+      { claim: "The hub nut torque is 103 N*m." },
+      // The reviewer's case: the engine the source excludes, named as the match.
+      {
+        claim: "Tighten the hub nut to 76 ft-lbs.",
+        applicability: { verdict: "applies", engine: "2AZ-FE", excludedEngine: "2AZ-FE" },
+      },
+      { claim: "Use a new hub nut.", applicability: { verdict: "applies", engine: null, excludedEngine: null } },
+      { claim: "Stake the hub nut.", applicability: { verdict: "confirmed", engine: "2ZR-FE", excludedEngine: null } },
+      { claim: "Clean the hub.", applicability: "applies" },
+    ]),
+    "What is the hub nut torque?"
+  );
+
+  for (const claim of [
+    "The hub nut torque is 103 N*m.",
+    "Tighten the hub nut to 76 ft-lbs.",
+    "Use a new hub nut.",
+    "Stake the hub nut.",
+    "Clean the hub.",
+  ]) {
+    const line = engineLine(await claimItem(askSection, claim));
+    expect(line, claim).toHaveTextContent("Engine: not checked for this claim. Check that the page covers your engine.");
+    expect(line.textContent, claim).not.toMatch(/gives this for/);
+  }
+});

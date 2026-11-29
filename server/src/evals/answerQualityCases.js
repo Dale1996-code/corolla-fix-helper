@@ -824,6 +824,42 @@ export const answerQualityCases = [
     verified: false,
   },
   {
+    id: "reject-wrong-engine-variant",
+    question: "What is the correct unloaded vehicle height when checking the front wheel alignment?",
+    category: "verifier",
+    system: "Suspension",
+    expect: "rejected",
+    expectedStatus: "not_found",
+    requiredRejectedReasons: ["wrong_variant"],
+    rejectionProbe: "wrong_variant",
+    // N5 P3, the 2026-11-28 audit's reproduction end to end: a real figure the
+    // manual prints for one engine, quoted whole, claimed for the other. Asked
+    // about the alignment table (chunk #236, see
+    // applicability-vehicle-height-wrong-engine), whose rows the tagger scopes
+    // to 2ZR-FE and 2AZ-FE. The claim names an engine, so the reason does not
+    // depend on the engine code saved in Settings.
+    //
+    // NOT verified: never run end to end. Stays false until a live run shows
+    // the probe finds a scoped figure and the reason survives the pipeline.
+    verified: false,
+  },
+  {
+    id: "reject-claimed-engine-not-stated",
+    question: "What is the oil drain plug torque?",
+    category: "verifier",
+    system: "Engine",
+    expect: "rejected",
+    expectedStatus: "not_found",
+    requiredRejectedReasons: ["variant_unresolved"],
+    rejectionProbe: "variant_unresolved",
+    // N5 P3: a real figure, quoted whole, presented as the 2ZR-FE's (or the
+    // 2AZ-FE's) when the cited sentence names no engine. Independent of the
+    // saved engine code, like the case above.
+    //
+    // NOT verified: never run end to end.
+    verified: false,
+  },
+  {
     id: "reject-fabricated-quote",
     question: "What is the oil drain plug torque?",
     category: "verifier",

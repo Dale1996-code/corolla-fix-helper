@@ -28,6 +28,11 @@
 //   claim     the model's claim (for generalGuidance, the guidance line)
 //   task      planner only: the task title the claim is filed under
 //   itemName  planner only, required_tool / required_part claims
+//   engineCode Ask only, optional: the owner's saved engine code (N5 P3). A row
+//             without it is judged with the engine unknown, as Ask is before
+//             the owner fills in Settings -> Variant details.
+//   entryScope Ask only, optional: the scope stored for the chunk's first word
+//             (`scope_at_start`, written by the current tagger version)
 //   expect    "accept" or "reject"
 //   finding   audit finding ID, or "control"
 //   todo      present only while the verifier gets this row wrong today
@@ -43,6 +48,8 @@
  * @property {string} claim
  * @property {string} [task]
  * @property {string} [itemName]
+ * @property {string | null} [engineCode]
+ * @property {object} [entryScope]
  * @property {"accept" | "reject"} expect
  * @property {string} finding
  * @property {string} [todo]
@@ -2889,7 +2896,380 @@ export const ASK_ORACLE = [
   // units, so "377 N*m" -- the kgf*cm cell, ten times the torque -- verified.
   // Invented tables; the figures convert into one another like real rows.
   ...unitColumnRows(),
+
+  // ---- N5 P3: the engine the manual prints a figure for ----
+  // The 2026-11-28 TODO audit found "For the 2ZR-FE, the oil drain plug torque
+  // is 40 N*m" accepted against "2AZ-FE engine: oil drain plug 40 N*m": engine
+  // codes were in no check. Invented text; the engines and layouts are the
+  // shapes the design measured (docs/n5-applicability-design.md §4, §8).
+  ...applicabilityRows(),
 ];
+
+/**
+ * N5 P3 oracle rows (design §8's AP table, widened by the 2026-11-28 brief).
+ *
+ * @returns {EvidenceOracleRow[]}
+ */
+function applicabilityRows() {
+  const ask = (row) => ({ verifier: "ask", channel: "documentSupported", ...row });
+  const owner = "2ZR-FE";
+  const defectChunk = "Oil drain plug. 2AZ-FE engine: oil drain plug 40 N*m.";
+  const defectQuote = "2AZ-FE engine: oil drain plug 40 N*m";
+  const twoEngine = "Vehicle height: 2ZR-FE engine 92 mm, 2AZ-FE engine 96 mm";
+  const sameValue = "Compressor bolt torque (for 2ZR-FE) 25 N*m (for 2AZ-FE) 25 N*m";
+  const article = (engine, figure) =>
+    `Vehicle > Engine > Oil > Replacement (${engine}) NOTICE: Use a new gasket. Oil drain plug torque ${figure} N*m`;
+
+  return [
+    ask({
+      id: "N5-AP-defect",
+      chunkText: defectChunk,
+      quote: defectQuote,
+      claim: "For the 2ZR-FE, the oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "The audit's reproduction: the claim says 2ZR-FE, the manual prints 40 N*m for the 2AZ-FE.",
+    }),
+    ask({
+      id: "N5-AP-other-row-unnamed",
+      chunkText: defectChunk,
+      quote: defectQuote,
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Leaving the engine out of the claim does not make another engine's figure the owner's.",
+    }),
+    ask({
+      id: "N5-AP-own-row",
+      chunkText: "2ZR-FE engine: oil drain plug 37 N*m.",
+      quote: "2ZR-FE engine: oil drain plug 37 N*m",
+      claim: "The oil drain plug torque is 37 N*m.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "The owner's own row verifies.",
+    }),
+    ask({
+      id: "N5-AP-own-row-engine-unknown",
+      chunkText: "2ZR-FE engine: oil drain plug 37 N*m.",
+      quote: "2ZR-FE engine: oil drain plug 37 N*m",
+      claim: "The oil drain plug torque is 37 N*m.",
+      engineCode: null,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Unknown is never compatible: with no engine code saved, a figure scoped to any engine cannot be confirmed as the owner's.",
+    }),
+    ask({
+      id: "N5-AP-mixed-table-other",
+      chunkText: twoEngine,
+      quote: twoEngine,
+      claim: "The vehicle height is 96 mm.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Design S1: one quote prints both engines' rows; 96 mm is the 2AZ-FE row's.",
+    }),
+    ask({
+      id: "N5-AP-mixed-table-own",
+      chunkText: twoEngine,
+      quote: twoEngine,
+      claim: "The vehicle height is 92 mm.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "The same table's 2ZR-FE row verifies; a mixed chunk is never refused as a whole.",
+    }),
+    ask({
+      id: "N5-AP-same-value-both",
+      chunkText: sameValue,
+      quote: sameValue,
+      claim: "The compressor bolt torque is 25 N*m.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "A value both engines print is the owner's value too: the quote prints it in the 2ZR-FE block.",
+    }),
+    ask({
+      id: "N5-AP-same-value-other-block",
+      chunkText: "Compressor bolt torque (for 2ZR-FE) 25 N*m. Compressor bolt torque (for 2AZ-FE) 25 N*m",
+      quote: "Compressor bolt torque (for 2AZ-FE) 25 N*m",
+      claim: "The compressor bolt torque is 25 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Design §6.2: a value cited from the other engine's block is refused even when the owner's block prints the same number; the claim must cite the owner's block.",
+    }),
+    ask({
+      id: "N5-AP-shared-unmarked",
+      chunkText: "Brake pad lining thickness 12.0 mm. Replace the pads if worn.",
+      quote: "Brake pad lining thickness 12.0 mm",
+      claim: "The brake pad lining thickness is 12.0 mm.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "A specification shared by every variant names no engine; it is accepted as not_stated, never as applies.",
+    }),
+    ask({
+      id: "N5-AP-shared-unmarked-engine-unknown",
+      chunkText: "Brake pad lining thickness 12.0 mm. Replace the pads if worn.",
+      quote: "Brake pad lining thickness 12.0 mm",
+      claim: "The brake pad lining thickness is 12.0 mm.",
+      engineCode: null,
+      expect: "accept",
+      finding: "control",
+      note: "An unscoped figure does not depend on the owner's engine code.",
+    }),
+    ask({
+      id: "N5-AP-account-header-only",
+      chunkText: "2009 Toyota Corolla L4-1.8L (2ZR-FE) Brake pad lining thickness 12.0 mm",
+      quote: "Brake pad lining thickness 12.0 mm",
+      claim: "The brake pad lining thickness is 12.0 mm.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "The account header names the account's car on every article; it is never evidence of the article's engine (accepted as not_stated).",
+    }),
+    ask({
+      id: "N5-AP-heading-own",
+      chunkText: article("2ZR-FE", 37),
+      quote: "Oil drain plug torque 37 N*m",
+      claim: "The oil drain plug torque is 37 N*m.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "The article heading scopes the figure; the quote need not repeat the engine.",
+    }),
+    ask({
+      id: "N5-AP-heading-other",
+      chunkText: article("2AZ-FE", 40),
+      quote: "Oil drain plug torque 40 N*m",
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "A 2AZ-FE article's figure, quoted without its heading, is still the 2AZ-FE's.",
+    }),
+    ask({
+      id: "N5-AP-entry-scope-other",
+      chunkText: "Oil drain plug torque 40 N*m. Replace the gasket.",
+      quote: "Oil drain plug torque 40 N*m",
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      entryScope: { engine: { value: "2AZ-FE", exclude: false, kind: "inline_for" }, plant: null },
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Design AP-3: a later chunk inside a (for 2AZ-FE) block prints no marker; its stored entry scope does.",
+    }),
+    ask({
+      id: "N5-AP-entry-scope-own",
+      chunkText: "Oil drain plug torque 37 N*m. Replace the gasket.",
+      quote: "Oil drain plug torque 37 N*m",
+      claim: "The oil drain plug torque is 37 N*m.",
+      engineCode: owner,
+      entryScope: { engine: { value: "2ZR-FE", exclude: false, kind: "article_title" }, plant: null },
+      expect: "accept",
+      finding: "control",
+      note: "Page 2 of a 2ZR-FE article: the stored title scope establishes the engine the excerpt leaves out.",
+    }),
+    ask({
+      id: "N5-AP-conflict-marker-beats-entry",
+      chunkText: "Bolt 25 N*m (for 2AZ-FE) oil drain plug 40 N*m",
+      quote: "oil drain plug 40 N*m",
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      entryScope: { engine: { value: "2ZR-FE", exclude: false, kind: "article_title" }, plant: null },
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Conflicting scope: a 2ZR-FE article's stored title, but the figure sits in a (for 2AZ-FE) block inside the chunk. The nearer marker decides.",
+    }),
+    ask({
+      id: "N5-AP-conflict-inherited-legend",
+      chunkText: "Oil drain plug torque 37 N*m",
+      quote: "Oil drain plug torque 37 N*m",
+      claim: "The oil drain plug torque is 37 N*m.",
+      engineCode: owner,
+      entryScope: { engine: { unresolved: true, kind: "legend" }, plant: null },
+      expect: "reject",
+      finding: "N5-P3",
+      note: "The page put the chunk inside a legend that pairs values with engines by key; nothing here says which key this row is.",
+    }),
+    ask({
+      id: "N5-AP-column-header",
+      chunkText: "Idle speed 2ZR-FE 2AZ-FE 650 rpm 700 rpm",
+      quote: "Idle speed 2ZR-FE 2AZ-FE 650 rpm 700 rpm",
+      claim: "The idle speed is 650 rpm.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Design AP-6: engines printed as column headers cannot be paired with the cells by text alone, so even the owner's (first) column is refused.",
+    }),
+    ask({
+      id: "N5-AP-unreadable-code",
+      chunkText: "2A2-FE engine: oil drain plug 40 N*m",
+      quote: "2A2-FE engine: oil drain plug 40 N*m",
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "An OCR-garbled engine code is unresolved, never read as the owner's engine.",
+    }),
+    ask({
+      id: "N5-AP-claim-names-unstated-engine",
+      chunkText: "Brake pad lining thickness 12.0 mm",
+      quote: "Brake pad lining thickness 12.0 mm",
+      claim: "For the 2ZR-FE, the brake pad lining thickness is 12.0 mm.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "The claim presents the figure as 2ZR-FE-specific; the cited text says no such thing.",
+    }),
+    ask({
+      id: "N5-AP-claim-names-other-engine",
+      chunkText: defectChunk,
+      quote: defectQuote,
+      claim: "For the 2AZ-FE, the oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "True of the 2AZ-FE, and not the owner's engine: another engine's specification is not shown as verified.",
+    }),
+    ask({
+      id: "N5-AP-row-association-other",
+      chunkText: "2ZR-FE: oil drain plug 37 N*m 2AZ-FE: oil filter cap 40 N*m",
+      quote: "2ZR-FE: oil drain plug 37 N*m 2AZ-FE: oil filter cap 40 N*m",
+      claim: "For the 2ZR-FE, the oil filter cap torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "The quote names 2ZR-FE, but not in the filter cap's row: the cap's figure is the 2AZ-FE's.",
+    }),
+    ask({
+      id: "N5-AP-row-association-same-number",
+      chunkText: "2ZR-FE: oil drain plug 37 N*m 2AZ-FE: oil filter cap 37 N*m",
+      quote: "2ZR-FE: oil drain plug 37 N*m 2AZ-FE: oil filter cap 37 N*m",
+      claim: "The oil filter cap torque is 37 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "The drain plug's 2ZR-FE row prints the same number; only the claim's own row decides.",
+    }),
+    ask({
+      id: "N5-AP-exclusion-other",
+      chunkText: "Except 2ZR-FE: oil drain plug 40 N*m",
+      quote: "Except 2ZR-FE: oil drain plug 40 N*m",
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "A row for every engine except the owner's is another engine's row.",
+    }),
+    ask({
+      id: "N5-AP-exclusion-own",
+      chunkText: "Except 2AZ-FE: oil drain plug 37 N*m",
+      quote: "Except 2AZ-FE: oil drain plug 37 N*m",
+      claim: "The oil drain plug torque is 37 N*m.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "A row for every engine except another one covers the owner's.",
+    }),
+    ask({
+      id: "N5-AP-step-other-engine",
+      chunkText: "(for 2AZ-FE) Remove the timing chain cover bolts in sequence.",
+      quote: "Remove the timing chain cover bolts in sequence",
+      claim: "Remove the timing chain cover bolts in sequence.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3",
+      note: "Design AP-11: a step printed only inside another engine's block.",
+    }),
+    ask({
+      id: "N5-AP-step-unmarked",
+      chunkText: "Remove the timing chain cover bolts in sequence.",
+      quote: "Remove the timing chain cover bolts in sequence",
+      claim: "Remove the timing chain cover bolts in sequence.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "A step with no engine marker is not refused.",
+    }),
+    // ---- Independent review of PR #210 (2026-11-28): four bypasses ----
+    ask({
+      id: "N5-AP-review-passing-mention",
+      chunkText: "2AZ-FE engine: Oil drain plug 37 N*m. Use the same tool as the 2ZR-FE. Oil drain plug 40 N*m",
+      quote: "Oil drain plug 40 N*m",
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3-review",
+      note: "Review 1: an engine named in a comparison was read as a 2ZR-FE row label.",
+    }),
+    ask({
+      id: "N5-AP-review-real-label",
+      chunkText: "2AZ-FE engine: Oil drain plug 37 N*m. 2ZR-FE engine: Oil drain plug 40 N*m",
+      quote: "Oil drain plug 40 N*m",
+      claim: "The oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "A real 2ZR-FE row label after another engine's row still verifies.",
+    }),
+    ask({
+      id: "N5-AP-review-claim-designation-other",
+      chunkText: "Oil drain plug 40 N*m",
+      quote: "Oil drain plug 40 N*m",
+      claim: "For the 1.8L (2AZ-FE), the oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3-review",
+      note: "Review 2: a claim naming another engine after '1.8L' was exempt as the vehicle designation.",
+    }),
+    ask({
+      id: "N5-AP-review-claim-designation-own",
+      chunkText: "Oil drain plug 40 N*m",
+      quote: "Oil drain plug 40 N*m",
+      claim: "For the 1.8L (2ZR-FE), the oil drain plug torque is 40 N*m.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "The car's own designation in a claim names the car, as before.",
+    }),
+    ask({
+      id: "N5-AP-review-heading-in-quote",
+      chunkText: "<2AZ-FE> Tighten the cover securely.",
+      quote: "<2AZ-FE> Tighten the cover securely.",
+      claim: "Tighten the cover securely.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3-review",
+      note: "Review 4: quoting another engine's heading with the step made the step pass as unresolved.",
+    }),
+    ask({
+      id: "N5-AP-review-step-mixed-engines",
+      chunkText:
+        "(for 2ZR-FE) Tighten the cover bolts securely in a crisscross pattern. (for 2AZ-FE) Tighten the cover by hand.",
+      quote:
+        "(for 2ZR-FE) Tighten the cover bolts securely in a crisscross pattern. (for 2AZ-FE) Tighten the cover by hand.",
+      claim: "Tighten the cover bolts securely, then by hand.",
+      engineCode: owner,
+      expect: "reject",
+      finding: "N5-P3-review",
+      note: "Review 4: a step quote running into another engine's block prints that engine's text.",
+    }),
+    ask({
+      id: "N5-AP-review-own-heading-in-quote",
+      chunkText: "<2ZR-FE> Tighten the cover securely.",
+      quote: "<2ZR-FE> Tighten the cover securely.",
+      claim: "Tighten the cover securely.",
+      engineCode: owner,
+      expect: "accept",
+      finding: "control",
+      note: "The owner's heading quoted with its step still verifies.",
+    }),
+  ];
+}
 
 /**
  * The N4-U rows (see the comment above). Invented text only.

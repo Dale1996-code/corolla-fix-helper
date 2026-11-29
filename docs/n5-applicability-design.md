@@ -8,8 +8,12 @@
 > **P2** (persist scope: migration 008, scope written by the chunk rebuild, `backfill:applicability`) is
 > implemented on `claude/n5-p2-persist-scope` and measured on a `VACUUM INTO` copy of the library
 > (2026-11-11): 20,447 of 20,447 chunks tagged at `scope-v1`, embedding count, versions, and bytes
-> identical before and after, zero API calls, `eval:retrieval` 12/12. Nothing reads the scope yet.
-> P3–P6 are not started; see the P3 prerequisites in §7.
+> identical before and after, zero API calls, `eval:retrieval` 12/12.
+> **P3** (Ask verifier check) is implemented on `claude/n5-applicability-verification` (2026-11-28,
+> not merged): `services/evidenceApplicability.js`, called as the last step of `verifyEvidence`, with
+> reasons `wrong_variant` and `variant_unresolved` and an `applicability` field on accepted claims.
+> It is enforced directly: the shadow step was replaced by an offline measurement on a library
+> copy (§7, P3 row, and the iteration log entry "N5 P3"). P4–P6 are not started.
 > **Date:** 2026-10-22. Measured against `main` = `5e5c4ee`; code references re-checked against
 > `46b083d` (after #154 and #155, neither of which touches the code paths this design relies on).
 > **Target vehicle:** 2009 Toyota Corolla LE, 1.8L **2ZR-FE**.
@@ -355,6 +359,61 @@ residual risks were ruled rather than fixed, and P3 must handle them before it e
 5. **Engine size as a variant label.** Wiring diagrams mark variants as "(2.4L)", "(1.8L)", or "TMC MADE &
    2.4L"; the blind check found four such labels the tagger does not read (§10 excludes sizes in v1). Measure
    a "(2.4L)/(1.8L)" alias rule in variant-label positions before P3 enforces on diagrams.
+
+**P3 as built (2026-11-28).** §6.2 with these choices, each fail-closed:
+
+- **Where the figure is.** Every placement of the quote in the chunk, and in each every printing
+  the numeric check accepts — narrowed, in a multi-row quote, to the rows that name the claim's
+  part under its conditions, as the row check reads them. The BEST placement decides
+  (applies > not_stated > unresolved > other_variant), because each placement is the manual printing
+  exactly the quoted text there: a value both engines print verifies from the owner's block (AP-8),
+  and from the other engine's block alone it is refused (§6.2).
+- **The stored entry scope** seeds the chunk only when its version is the tagger's current one;
+  absent, stale, or unreadable, the chunk is read alone (no weaker than before P3). It records only
+  the layer in force, so when an inherited block or row label ends inside the chunk, the title it
+  falls back to is unknown and reads `unresolved` (`inherited_block`). Measured: chunk-level and
+  whole-page reading agree at 50,296 of 50,302 figures; the 6 others are this fallback.
+- **Engines the claim names** must agree with the source: a claim naming another engine than the
+  figure's is `wrong_variant`; a specification claim naming an engine its figure is not scoped to is
+  `variant_unresolved` (`claim_engine_not_stated`), because the claim would otherwise present it as
+  engine-specific. The vehicle designation ("1.8L (2ZR-FE)") and the account header are not counted.
+- **Unknown owner engine:** every engine-scoped specification is `variant_unresolved`
+  (`owner_engine_unknown`); an unscoped one is unaffected.
+- **No shadow phase.** No Ask capture exists to replay and taking one is paid, so the acceptance
+  replay was replaced by a free offline measurement on a `VACUUM INTO` copy (iteration log, "N5
+  P3"); the verified eval set is not re-run (paid).
+
+**P3 review remediation (2026-11-29).** An independent review of PR #210 found four bypasses and
+three gaps (`docs/evals/n5-p3-independent-review-2026-11-28.md`). Changed, each test-first:
+
+- **Mentions are not row labels.** A code is a row label only in a label position (a colon, an
+  "engine" word and a colon, a figure, or a capitalized word after it; parentheses; "for", "w/",
+  or an exclusion word before it). Any other code is a `mention`: unless it repeats the engine in
+  force, the stretch after it reads `unresolved` until the next label, numbered step, or title.
+  The tagger version is now `scope-v2`. In the library, 22 codes become mentions and no printed
+  number changes scope.
+- **A claim's engine is always compared.** On the claim side only the car's own "1.8L (2ZR-FE)" is
+  skipped; "1.8L (2AZ-FE)" names the 2AZ-FE.
+- **Exclusions are reported apart.** `applies` carries the owner's engine in `engine` and the
+  excluded code in `excludedEngine`; the response contract rejects the two being equal, or either
+  being set without `applies`.
+- **A statement is judged by its text, not its label.** A quoted stretch holding only a label's
+  own words ("<", "(for ") is skipped; a quote whose text spans another engine's scope and any
+  other is refused (`variant_unresolved`, `mixed_quote`).
+- **Stored scope values are validated**, not only the version: a known code on its own axis,
+  under a kind that carries a value, with no extra field.
+- **The Ask page shows the verdict per claim** (part of P4's UI line, brought forward): "Engine:
+  the cited text gives this for the 2ZR-FE", "… every engine except the 2AZ-FE", "… does not say
+  which engine this is for. Check that the page covers your engine.", or "not checked" for a
+  missing or inconsistent field.
+
+**P3 prerequisites, status:** (1) continuation over a page break — not fixed; it reads `not_stated`
+and is accepted, as before P3, now with the per-claim "does not say which engine" line. (2) unparenthesized headings — read as a row label until the next
+numbered step, then `not_stated`; not fixed. (3) a lost article line — unchanged; absent from the
+current library. (4) the sampler's unit pattern — not reused. (5) "(2.4L)/(1.8L)" labels — not read;
+not measured; open. (1), (2), and (5), and an engine label printed after its figure, are the
+cases the review asked to surface per claim; they now carry that line rather than being refused,
+because nothing in the text pairs the figure with an engine.
 
 **Rollback.** P1 changes nothing. P2's columns are additive and harmless if unused (never edit an
 applied migration). P3 and P4 revert with `git revert`, and the shadow step means enforcement only

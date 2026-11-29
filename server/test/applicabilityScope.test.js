@@ -33,7 +33,7 @@ const plant = (kind, value, exclude = false) => ({ axis: "plant", kind, value, e
 // ---- constants ----
 
 test("the scope version and the known values are pinned", () => {
-  assert.equal(APPLICABILITY_SCOPE_VERSION, "scope-v1");
+  assert.equal(APPLICABILITY_SCOPE_VERSION, "scope-v2");
   assert.deepEqual(KNOWN_ENGINE_CODES, [
     "2ZR-FE",
     "2AZ-FE",
@@ -549,3 +549,69 @@ for (const [label, title] of [
     assert.equal(pages[1].chunks[0].entryScope.engine?.kind, "article_title");
   });
 }
+
+// ---- An engine named in passing is a mention, not a row label (PR #210 review 1) ----
+//
+// The reviewer's reproduction: "Use the same tool as the 2ZR-FE" was read as a
+// 2ZR-FE row label, so the 2AZ-FE row's next figure verified as the owner's.
+// Only a label-shaped code opens a row: followed by a colon, an "engine"
+// word and a colon, a figure, or a capitalized heading word; parenthesized; or
+// right after "for" or an exclusion word. Any other code is a mention: it
+// cannot say which engine the text after it covers, so it makes the stretch
+// unresolved (unless it repeats the engine already in force) until the next
+// label, numbered step, or title.
+
+test("label-shaped engine codes are still row labels", () => {
+  for (const text of [
+    "2AZ-FE engine: oil drain plug 40 N*m",
+    "2AZ-FE: oil drain plug 40 N*m",
+    "2AZ-FE 96 mm",
+    "2AZ-FE engine 96 mm",
+    "2AZ-FE ENGINE CONTROL: check the relay",
+    "2AZ-FE Oil drain plug 40 N*m",
+    "Cruise Control (2AZ-FE) wiring",
+    "Tighten the bolts for 2AZ-FE engine models to 40 N*m",
+  ]) {
+    assert.deepEqual(shape(text), [engine("row_label", "2AZ-FE")], text);
+  }
+});
+
+test("an engine named in prose is a mention", () => {
+  for (const text of [
+    "Use the same tool as the 2ZR-FE. Oil drain plug 40 N*m",
+    "Unlike the 2ZR-FE, this bolt is longer. Bolt 40 N*m",
+    "The 2ZR-FE uses a chain. Bolt 40 N*m",
+    "This is shared with a 2ZR-FE. Bolt 40 N*m",
+  ]) {
+    assert.deepEqual(shape(text), [engine("mention", "2ZR-FE")], text);
+  }
+});
+
+test("a mention after another engine's row makes the next figure unresolved, not the mentioned engine's", () => {
+  const text = "2AZ-FE engine: Oil drain plug 37 N*m. Use the same tool as the 2ZR-FE. Oil drain plug 40 N*m";
+  assert.deepEqual(scopeOf(text, "37").engine, { value: "2AZ-FE", exclude: false, kind: "row_label" });
+  assert.deepEqual(scopeOf(text, "40").engine, { unresolved: true, kind: "mention" });
+});
+
+test("a mention of the engine already in force changes nothing", () => {
+  const text = "2AZ-FE engine: Oil drain plug 37 N*m. As on every 2AZ-FE, use a new gasket. Filter cap 25 N*m";
+  assert.deepEqual(scopeOf(text, "25").engine, { value: "2AZ-FE", exclude: false, kind: "row_label" });
+});
+
+test("a mention in unscoped text is unresolved until the next numbered step or label", () => {
+  const text = "Use the same tool as the 2AZ-FE. Oil drain plug 40 N*m 3. INSTALL FILTER Filter cap 25 N*m";
+  assert.deepEqual(scopeOf(text, "40").engine, { unresolved: true, kind: "mention" });
+  assert.equal(scopeOf(text, "25").engine, null);
+
+  // (More than COLUMN_HEADER_MAX_GAP apart, so the two codes are not a header row.)
+  const relabelled =
+    "Use the same tool as the 2AZ-FE. Fit a new gasket to the drain plug first. 2ZR-FE engine: Oil drain plug 40 N*m";
+  assert.deepEqual(scopeOf(relabelled, "40").engine, { value: "2ZR-FE", exclude: false, kind: "row_label" });
+});
+
+test("two engines named together in prose are still a column header", () => {
+  assert.deepEqual(shape("Height for the 2ZR-FE and 2AZ-FE 92 96"), [
+    engine("column_header", "2ZR-FE"),
+    engine("column_header", "2AZ-FE"),
+  ]);
+});

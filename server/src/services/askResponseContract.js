@@ -36,6 +36,15 @@ const EVIDENCE_ID_PATTERN = /^ask_ev_v1_[a-f0-9]{24}$/;
 const SOURCE_LABEL_PATTERN = /^S\d{1,4}$/;
 
 /**
+ * Applicability verdicts an ACCEPTED claim can carry (N5 P3). `other_variant`
+ * is never among them: such a claim is rejected, not shown.
+ */
+export const APPLICABILITY_VERDICTS = Object.freeze(["applies", "not_stated", "unresolved"]);
+
+/** The shape of an engine code the verifier reports ("2ZR-FE"). Shape only. */
+const ENGINE_CODE_PATTERN = /^[1-9][A-Z]{2}-[A-Z]{2,3}$/;
+
+/**
  * Declarative description of the response, kept beside the validator so the two
  * cannot drift. This is documentation that a machine can read (docs/api.md
  * renders the same contract for humans); the validator below is the enforcement.
@@ -112,6 +121,22 @@ export const ASK_RESPONSE_SCHEMA = Object.freeze({
         // decision D1). Empty when the claim states no specification; optional
         // so a response from before the field existed still validates.
         printedFigures: { type: "array", items: { type: "string", minLength: 1 } },
+        // Which engine the cited text prints the claim for (N5 P3). `applies`
+        // carries the owner's engine, and `excludedEngine` the engine the
+        // source excludes when it applies by exclusion ("Except 2AZ-FE"), never
+        // the same code; `not_stated` (the source names none) and `unresolved`
+        // (only a claim with no figure) carry null for both. Optional, so a
+        // response from before the field existed still validates.
+        applicability: {
+          type: "object",
+          additionalProperties: false,
+          required: ["verdict", "engine", "excludedEngine"],
+          properties: {
+            verdict: { type: "string", enum: APPLICABILITY_VERDICTS },
+            engine: { type: ["string", "null"], pattern: ENGINE_CODE_PATTERN.source },
+            excludedEngine: { type: ["string", "null"], pattern: ENGINE_CODE_PATTERN.source },
+          },
+        },
       },
     },
     // The sanitized rejection record. Exactly these five fields: the verifier's
@@ -248,12 +273,58 @@ function checkEvidence(evidence, errors) {
           errors.push(`${path}.printedFigures: item_not_a_non_empty_string`);
         }
       }
+
+      if (item.applicability !== undefined) {
+        checkApplicability(item.applicability, `${path}.applicability`, errors);
+      }
     });
   }
 
   for (const field of ["generalGuidance", "gaps"]) {
     if (Array.isArray(evidence[field]) && evidence[field].some((item) => typeof item !== "string")) {
       errors.push(`evidence.${field}: item_not_a_string`);
+    }
+  }
+}
+
+/**
+ * An accepted claim's applicability: a known verdict; an engine code only with
+ * `applies`; an excluded engine code only with `applies`, and never the code
+ * it applies to (PR #210 review 3: the response once named the excluded engine
+ * as the match, and this check let it through).
+ */
+function checkApplicability(applicability, path, errors) {
+  if (!isPlainObject(applicability)) {
+    errors.push(`${path}: not_an_object`);
+    return;
+  }
+
+  for (const field of Object.keys(applicability)) {
+    if (field !== "verdict" && field !== "engine" && field !== "excludedEngine") {
+      errors.push(`${path}.${field}: unexpected_field`);
+    }
+  }
+
+  const applies = applicability.verdict === "applies";
+  if (!APPLICABILITY_VERDICTS.includes(applicability.verdict)) {
+    errors.push(`${path}.verdict: unknown_verdict`);
+  }
+
+  if (applies ? !isNonEmptyString(applicability.engine) : applicability.engine !== null) {
+    errors.push(`${path}.engine: does_not_match_verdict`);
+  } else if (applies && !ENGINE_CODE_PATTERN.test(applicability.engine)) {
+    errors.push(`${path}.engine: not_an_engine_code`);
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(applicability, "excludedEngine")) {
+    errors.push(`${path}.excludedEngine: missing`);
+  } else if (applicability.excludedEngine !== null) {
+    if (!applies) {
+      errors.push(`${path}.excludedEngine: does_not_match_verdict`);
+    } else if (typeof applicability.excludedEngine !== "string" || !ENGINE_CODE_PATTERN.test(applicability.excludedEngine)) {
+      errors.push(`${path}.excludedEngine: not_an_engine_code`);
+    } else if (applicability.excludedEngine === applicability.engine) {
+      errors.push(`${path}.excludedEngine: names_the_applied_engine`);
     }
   }
 }

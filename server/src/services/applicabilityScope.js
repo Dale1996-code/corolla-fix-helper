@@ -5,10 +5,11 @@
 // text alone, which variant each stretch of a page is scoped to, so a figure can
 // later be judged against the owner's vehicle profile.
 //
-// It CLASSIFIES ONLY. Nothing here filters retrieval, rejects a claim, or changes
-// what Ask or the Repair Planner returns; that enforcement is a later phase (P3,
-// P4). applicabilityNotEnforced.test.js fails if a retrieval, verification, or
-// planner module starts importing this one without that deliberate change.
+// It CLASSIFIES ONLY. Nothing here filters retrieval or rejects a claim. Since
+// N5 P3 the Ask verifier's last step (the applicability check) reads these
+// scopes to refuse another engine's figure; retrieval (P4) and the Repair
+// Planner (P6) still do not. applicabilityNotEnforced.test.js fails if any other
+// module starts importing this one without that deliberate change.
 //
 // Fail-closed by construction. Where the text is ambiguous -- a legend, two codes
 // side by side, a code nobody has seen in this corpus -- the region is marked
@@ -27,7 +28,9 @@ import {
 } from "./chunkGeometry.js";
 
 /** Bump when a rule changes, so persisted scopes (P2) can be recomputed. */
-export const APPLICABILITY_SCOPE_VERSION = "scope-v1";
+// scope-v2 (2026-11-29, PR #210 review): an engine named in passing is a
+// "mention", not a row label, so a scope stored under v1 rules is stale.
+export const APPLICABILITY_SCOPE_VERSION = "scope-v2";
 
 /** Engine codes measured in this corpus. Any other code-shaped token is unknown. */
 export const KNOWN_ENGINE_CODES = Object.freeze([
@@ -45,8 +48,8 @@ export const KNOWN_ENGINE_CODES = Object.freeze([
 export const PLANT_VALUES = Object.freeze(["TMC", "NUMMI", "TMMC", "TMMT"]);
 
 /**
- * @typedef {"article_title"|"diagram_title"|"inline_for"|"row_label"|"link"|"legend"|"column_header"|"unknown_code"} MarkerKind
- * @typedef {{ axis: "engine"|"plant", kind: MarkerKind, value: string|null, exclude: boolean, start: number, end: number }} ScopeMarker
+ * @typedef {"article_title"|"diagram_title"|"inline_for"|"row_label"|"mention"|"link"|"legend"|"column_header"|"unknown_code"|"inherited_block"|"mixed_quote"} MarkerKind
+ * @typedef {{ axis: "engine"|"plant", kind: MarkerKind, value: string|null, exclude: boolean, start: number, end: number, designation?: boolean }} ScopeMarker
  * @typedef {null | { value: string, exclude: boolean, kind: MarkerKind } | { unresolved: true, kind: MarkerKind }} AxisScope
  * @typedef {{ engine: AxisScope, plant: AxisScope }} Scope
  * @typedef {{ start: number, end: number, scope: Scope }} ScopeSegment
@@ -96,6 +99,17 @@ const SUSPECT_ENGINE_TOKEN =
   /(?:(?<![A-Za-z0-9])|(?<=for))([0-9]\s?[A-Z0-9]{2}|Z[A-Z][A-Z0-9])\s*-?\s*F\s?E\b/gi;
 // "except 2ZR-FE", "w/o 2ZR-FE", "without 2ZR-FE": the code is EXCLUDED (review I3).
 const ENGINE_EXCLUSION_PREFIX = /\b(?:except|w\/o|without|other\s+than)\s*(?:for\s+)?\(?\s*$/i;
+// A row label is a code in a LABEL position (PR #210 review 1: "Use the same
+// tool as the 2ZR-FE" was read as a 2ZR-FE row, so the 2AZ-FE row's next figure
+// verified as the owner's). Right after "for" or "w/" it opens a label; after an
+// article or a comparison word it is a passing reference; otherwise it is a
+// label when followed -- past an optional "engine"/"models"/"type" word -- by a
+// colon, a figure, or a capitalized word ("2AZ-FE engine:", "2AZ-FE 96 mm",
+// "2AZ-FE ENGINE CONTROL", "2AZ-FE Oil drain plug"). Anything else is a mention.
+const LABEL_PREFIX = /(?:\bfor|\bw\/)\s*$/i;
+const MENTION_PREFIX = /\b(?:the|a|an|as|than|like|unlike|both|same|other)\s+$/i;
+const LABEL_SUFFIX =
+  /^(?:\s*(?:[Ee]ngines?|ENGINES?|[Mm]odels?|MODELS?|[Tt]ype|TYPE|[Vv]ehicles?|VEHICLES?))?(?:\s*:|\s+\d|\s+[A-Z])/;
 // Two engines' labels with no figure between them, this close, are a header row.
 const COLUMN_HEADER_MAX_GAP = 40;
 const EXCEPT_PLANT_TOKEN = /\bExcept[\s_]+TMC[\s_]+Made\b/gi;
@@ -172,6 +186,18 @@ function isParenthesized(text, start, end) {
   return /\(\s*$/.test(text.slice(Math.max(0, start - 3), start)) && /^\s*\)/.test(text.slice(end, end + 3));
 }
 
+/** Whether an engine code sits where a row label would (see LABEL_SUFFIX). */
+function isLabelPosition(text, start, end, exclude) {
+  const before = text.slice(Math.max(0, start - 12), start);
+  if (exclude || isParenthesized(text, start, end) || LABEL_PREFIX.test(before)) {
+    return true;
+  }
+  if (MENTION_PREFIX.test(before)) {
+    return false;
+  }
+  return LABEL_SUFFIX.test(text.slice(end, end + 24));
+}
+
 function plantTokens(text) {
   const excepts = [...text.matchAll(EXCEPT_PLANT_TOKEN)].map((match) => ({
     value: "TMC",
@@ -195,10 +221,17 @@ function plantTokens(text) {
  * Find every engine and plant scope marker in a piece of text, in order. The
  * account header is blanked first and yields nothing.
  *
+ * A code right after "1.8L (" names the vehicle and is skipped -- unless
+ * `keepDesignations` is set, which keeps it, marked `designation: true`. The
+ * manual's text never needs that; a CLAIM does, because "1.8L (2AZ-FE)" in a
+ * claim names another engine (PR #210 review 2), and only the caller knows
+ * which designation is the car's own.
+ *
  * @param {string} text
+ * @param {{ keepDesignations?: boolean }} [options]
  * @returns {ScopeMarker[]}
  */
-export function findScopeMarkers(text) {
+export function findScopeMarkers(text, { keepDesignations = false } = {}) {
   const blanked = blankAccountHeader(text);
   const articles = articleSpans(blanked);
   const diagrams = rangesOf(DIAGRAM_GROUP, blanked);
@@ -219,11 +252,15 @@ export function findScopeMarkers(text) {
     ...suspectTokens.map(({ suspect, value }) => ({ match: suspect, value, suspect: true })),
   ]
     // "...1.8L (2ZR-FE)" outside a full header still names the vehicle.
-    .filter(({ match }) => !DESIGNATION_PREFIX.test(blanked.slice(Math.max(0, match.index - 14), match.index)))
+    .map((token) => ({
+      ...token,
+      designation: DESIGNATION_PREFIX.test(blanked.slice(Math.max(0, token.match.index - 14), token.match.index)),
+    }))
+    .filter(({ designation }) => keepDesignations || !designation)
     .sort((left, right) => left.match.index - right.match.index);
 
   /** @type {ScopeMarker[]} */
-  const engineMarkers = engineTokens.map(({ match, value, suspect }) => {
+  const engineMarkers = engineTokens.map(({ match, value, suspect, designation }) => {
     const start = match.index;
     const end = start + match[0].length;
     const before = blanked.slice(Math.max(0, start - 20), start);
@@ -253,15 +290,18 @@ export function findScopeMarkers(text) {
       kind = "legend";
     } else if (/^\s*\[/.test(after) || within(brackets, start, end)) {
       kind = "link";
+    } else if (!isLabelPosition(blanked, start, end, exclude)) {
+      kind = "mention";
     }
 
-    return { axis: "engine", kind, value, exclude, start, end };
+    return { axis: "engine", kind, value, exclude, start, end, ...(designation ? { designation: true } : {}) };
   });
 
   // Two different engines' labels or blocks with no figure between them are a
   // header row: the values that follow cannot be paired with either (final
   // review I2 widened this from adjacent row labels).
-  const pairable = new Set(["row_label", "inline_for", "column_header"]);
+  // A mention pairs too: "for the 2ZR-FE and 2AZ-FE 92 96" is still a header.
+  const pairable = new Set(["row_label", "mention", "inline_for", "column_header"]);
   for (let index = 0; index + 1 < engineMarkers.length; index += 1) {
     const left = engineMarkers[index];
     const right = engineMarkers[index + 1];
@@ -321,11 +361,20 @@ export function findScopeMarkers(text) {
  *      this layer is handed to the next page (`carryOut`); an article line
  *      resets it even when its title names no variant.
  *
+ * `entry` is for text that starts mid-page -- one stored chunk -- and is the
+ * scope in effect at its first word (the entry scope P2 stores per chunk). Unlike `carryIn`,
+ * which hands one page's title to the next, it seeds every layer: an inherited
+ * block or row label stays in force until the first thing that would end it,
+ * and an inherited legend or column header until the end of the text. The
+ * stored scope records only the layer that was in force, not the title under
+ * it, so when an inherited block ends the title it falls back to is unknown and
+ * reads as unresolved (never as "no engine"). Omitted, nothing changes.
+ *
  * @param {string} text
- * @param {{ carryIn?: Scope }} [options]
+ * @param {{ carryIn?: Scope, entry?: Scope | null }} [options]
  * @returns {{ segments: ScopeSegment[], carryOut: Scope, markers: ScopeMarker[] }}
  */
-export function resolveSegments(text, { carryIn = EMPTY_SCOPE } = {}) {
+export function resolveSegments(text, { carryIn = EMPTY_SCOPE, entry = null } = {}) {
   const source = String(text || "");
   const blanked = blankAccountHeader(source);
   const markers = findScopeMarkers(source);
@@ -408,10 +457,24 @@ export function resolveSegments(text, { carryIn = EMPTY_SCOPE } = {}) {
           "value" in layer.base &&
           (UNRESOLVED_KINDS.has(marker.kind) ||
             `${marker.value}|${marker.exclude}` !== `${layer.base.value}|${layer.base.exclude}`);
-        if ((UNRESOLVED_KINDS.has(marker.kind) || OVERLAY_KINDS.has(marker.kind)) && differsFromBase) {
+        if (
+          (UNRESOLVED_KINDS.has(marker.kind) || OVERLAY_KINDS.has(marker.kind) || marker.kind === "mention") &&
+          differsFromBase
+        ) {
           layer.mixed = true;
         }
-        if (UNRESOLVED_KINDS.has(marker.kind)) {
+        if (marker.kind === "mention") {
+          // A passing reference cannot say which engine the text after it
+          // covers. Repeating the engine already in force changes nothing;
+          // anything else leaves the stretch unresolved until the next label,
+          // numbered step, or title -- never the mentioned engine's.
+          const inForce = layer.overlay || layer.base;
+          const repeats =
+            inForce && "value" in inForce && inForce.value === marker.value && inForce.exclude === marker.exclude;
+          if (!repeats) {
+            layer.overlay = { unresolved: true, kind: "mention" };
+          }
+        } else if (UNRESOLVED_KINDS.has(marker.kind)) {
           layer.unresolved = layer.unresolved || { unresolved: true, kind: marker.kind };
         } else if (BASE_KINDS.has(marker.kind)) {
           layer.base = { value: /** @type {string} */ (marker.value), exclude: marker.exclude, kind: marker.kind };
@@ -429,10 +492,12 @@ export function resolveSegments(text, { carryIn = EMPTY_SCOPE } = {}) {
 
   // Only a title's scope crosses a page -- including an unresolved title.
   const readCarry = (axisScope) => (axisScope && BASE_KINDS.has(axisScope.kind) ? axisScope : null);
-  const state = {
-    engine: { base: readCarry(carryIn.engine), overlay: null, unresolved: null, mixed: false },
-    plant: { base: readCarry(carryIn.plant), overlay: null, unresolved: null, mixed: false },
-  };
+  const state = entry
+    ? { engine: seedLayer(entry.engine), plant: seedLayer(entry.plant) }
+    : {
+        engine: { base: readCarry(carryIn.engine), overlay: null, unresolved: null, mixed: false },
+        plant: { base: readCarry(carryIn.plant), overlay: null, unresolved: null, mixed: false },
+      };
   /** @returns {Scope} */
   const current = () => ({
     engine: state.engine.unresolved || state.engine.overlay || state.engine.base,
@@ -463,6 +528,34 @@ export function resolveSegments(text, { carryIn = EMPTY_SCOPE } = {}) {
     carryOut: { engine: carryBase(state.engine), plant: carryBase(state.plant) },
     markers,
   };
+}
+
+/**
+ * The layers of one axis at the start of a chunk, rebuilt from the one scope
+ * that was in force there (see `entry` in resolveSegments). A title is a base;
+ * a block or row label is an overlay over a title nobody recorded; a legend,
+ * column header, or unreadable code is unresolved to the end of the text, as it
+ * is on the page.
+ *
+ * @param {AxisScope | undefined} axisScope
+ */
+function seedLayer(axisScope) {
+  const layer = { base: /** @type {AxisScope} */ (null), overlay: /** @type {AxisScope} */ (null), unresolved: /** @type {AxisScope} */ (null), mixed: false };
+
+  if (!axisScope) {
+    return layer;
+  }
+  if (BASE_KINDS.has(axisScope.kind)) {
+    layer.base = axisScope;
+  } else if ((OVERLAY_KINDS.has(axisScope.kind) && "value" in axisScope) || axisScope.kind === "mention") {
+    // An inherited mention is an overlay too: it ends where the page's would.
+    layer.overlay = axisScope;
+    layer.base = { unresolved: true, kind: "inherited_block" };
+  } else {
+    layer.unresolved = "unresolved" in axisScope ? axisScope : { unresolved: true, kind: axisScope.kind };
+  }
+
+  return layer;
 }
 
 /**
