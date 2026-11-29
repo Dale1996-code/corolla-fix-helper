@@ -499,6 +499,49 @@ function normalizePrintedFigures(value, evidenceQuote) {
   return figures.every((figure) => quote.includes(figure)) ? figures : [];
 }
 
+// Which engine the cited text gives a verified claim for (N5). The server says
+// `applies` only when the source names the owner's engine, or excludes another
+// ("Except 2AZ-FE"); `not_stated` when it names none, which is most of the
+// library; `unresolved` when it is unclear. Anything else -- a missing field,
+// an unknown verdict, an engine where none belongs, or the excluded engine
+// named as the match -- reads as not checked, never as a match.
+const ENGINE_CODE = /^[1-9][A-Z]{2}-[A-Z]{2,3}$/;
+
+function engineLineFor(applicability) {
+  const caution = "Check that the page covers your engine.";
+  const notChecked = { tone: "caution", text: `Engine: not checked for this claim. ${caution}` };
+
+  if (!applicability || typeof applicability !== "object" || Array.isArray(applicability)) {
+    return notChecked;
+  }
+
+  const { verdict, engine, excludedEngine } = applicability;
+
+  if (verdict === "applies") {
+    if (typeof engine !== "string" || !ENGINE_CODE.test(engine)) {
+      return notChecked;
+    }
+    if (excludedEngine === null) {
+      return { tone: "plain", text: `Engine: the cited text gives this for the ${engine}.` };
+    }
+    if (typeof excludedEngine === "string" && ENGINE_CODE.test(excludedEngine) && excludedEngine !== engine) {
+      return { tone: "plain", text: `Engine: the cited text gives this for every engine except the ${excludedEngine}.` };
+    }
+    return notChecked;
+  }
+
+  if (engine !== null || excludedEngine !== null) {
+    return notChecked;
+  }
+  if (verdict === "not_stated") {
+    return { tone: "caution", text: `Engine: the cited text does not say which engine this is for. ${caution}` };
+  }
+  if (verdict === "unresolved") {
+    return { tone: "caution", text: `Engine: the cited text does not make clear which engine this is for. ${caution}` };
+  }
+  return notChecked;
+}
+
 function normalizeAskEvidence(value, citations) {
   if (value === undefined || value === null) {
     return { present: false, valid: true, evidence: null };
@@ -561,6 +604,7 @@ function normalizeAskEvidence(value, citations) {
       claim,
       evidenceQuote,
       printedFigures: normalizePrintedFigures(item.printedFigures, evidenceQuote),
+      engineLine: engineLineFor(item.applicability),
       documentId: citation.documentId,
       documentTitle: citation.documentTitle,
       originalFilename: citation.originalFilename,
@@ -796,6 +840,20 @@ function AskEvidence({ evidence }) {
                         <span className="font-medium text-slate-800">{figure}</span>
                       </Fragment>
                     ))}
+                  </p>
+                ) : null}
+                {/* Which engine the cited text gives this claim for, beside the
+                    claim itself (N5). A claim whose page names no engine is
+                    still shown -- most pages name none -- but says so here
+                    rather than only in the general note above. It reports what
+                    the page prints, never that the claim fits the car. */}
+                {item.engineLine ? (
+                  <p
+                    className={`mt-1 text-xs leading-5 ${
+                      item.engineLine.tone === "caution" ? "font-medium text-amber-800" : "text-slate-600"
+                    }`}
+                  >
+                    {item.engineLine.text}
                   </p>
                 ) : null}
                 {/* The quote is the evidence, shown so the owner can check it

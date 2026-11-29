@@ -374,9 +374,12 @@ test("a non-object payload is rejected without throwing", () => {
 
 test("applicability validates as a known verdict with an engine only when it applies", () => {
   for (const applicability of [
-    { verdict: "applies", engine: "2ZR-FE" },
-    { verdict: "not_stated", engine: null },
-    { verdict: "unresolved", engine: null },
+    { verdict: "applies", engine: "2ZR-FE", excludedEngine: null },
+    // "Except 2AZ-FE": it applies to the owner's engine, and says which one the
+    // source excluded (PR #210 review 3).
+    { verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" },
+    { verdict: "not_stated", engine: null, excludedEngine: null },
+    { verdict: "unresolved", engine: null, excludedEngine: null },
     undefined,
   ]) {
     const item = evidenceItem(applicability ? { applicability } : {});
@@ -390,11 +393,19 @@ test("malformed applicability is reported by path and reason only", () => {
   const cases = [
     ["applies", [`${path}: not_an_object`]],
     // A rejected verdict never reaches the response.
-    [{ verdict: "other_variant", engine: null }, [`${path}.verdict: unknown_verdict`]],
+    [{ verdict: "other_variant", engine: null, excludedEngine: null }, [`${path}.verdict: unknown_verdict`]],
     // "applies" must name the engine; nothing else may claim one.
-    [{ verdict: "applies", engine: null }, [`${path}.engine: does_not_match_verdict`]],
-    [{ verdict: "not_stated", engine: "2ZR-FE" }, [`${path}.engine: does_not_match_verdict`]],
-    [{ verdict: "not_stated", engine: null, confirmed: true }, [`${path}.confirmed: unexpected_field`]],
+    [{ verdict: "applies", engine: null, excludedEngine: null }, [`${path}.engine: does_not_match_verdict`]],
+    [{ verdict: "not_stated", engine: "2ZR-FE", excludedEngine: null }, [`${path}.engine: does_not_match_verdict`]],
+    [{ verdict: "not_stated", engine: null, excludedEngine: null, confirmed: true }, [`${path}.confirmed: unexpected_field`]],
+    // PR #210 review 3: the response named the engine the source EXCLUDED as
+    // the one it applies to. The engine it applies to and the one it excludes
+    // can never be the same, and only "applies" may carry an exclusion.
+    [{ verdict: "applies", engine: "2AZ-FE", excludedEngine: "2AZ-FE" }, [`${path}.excludedEngine: names_the_applied_engine`]],
+    [{ verdict: "not_stated", engine: null, excludedEngine: "2AZ-FE" }, [`${path}.excludedEngine: does_not_match_verdict`]],
+    [{ verdict: "applies", engine: "2ZR-FE" }, [`${path}.excludedEngine: missing`]],
+    [{ verdict: "applies", engine: "engine two", excludedEngine: null }, [`${path}.engine: not_an_engine_code`]],
+    [{ verdict: "applies", engine: "2ZR-FE", excludedEngine: "BANANA" }, [`${path}.excludedEngine: not_an_engine_code`]],
   ];
 
   for (const [applicability, expected] of cases) {
@@ -424,6 +435,6 @@ test("what the verifier accepts passes the contract with its applicability", () 
     }
   );
 
-  assert.deepEqual(verified.documentSupported[0].applicability, { verdict: "applies", engine: "2ZR-FE" });
+  assert.deepEqual(verified.documentSupported[0].applicability, { verdict: "applies", engine: "2ZR-FE", excludedEngine: null });
   assert.deepEqual(validateAskResponse(withEvidenceItem(verified.documentSupported[0])).errors, []);
 });

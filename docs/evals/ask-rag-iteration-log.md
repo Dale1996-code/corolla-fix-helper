@@ -5446,7 +5446,8 @@ a "(for 2AZ-FE)" block, an "Except 2ZR-FE" row, a two-engine column header, and 
 
 ### Tests (synthetic text only)
 
-- 27 oracle rows `N5-AP-*` (20 must-reject, 7 controls): every must-reject row is **accepted at
+- 27 oracle rows `N5-AP-*` (17 must-reject, 10 controls — **corrected 2026-11-29**; this entry first
+  said 20 and 7, a miscount the independent review found): every must-reject row is **accepted at
   `52468f8` and rejected now for an applicability reason**; every control is accepted at both.
 - 19 unit tests (`evidenceApplicability.test.js`), 6 Ask contract tests, 3 response-contract tests, 3
   probe tests, 3 capture/replay tests; the two N5 guards were widened to the Ask verifier only, and the
@@ -5499,3 +5500,79 @@ and used as its own claim.
 - Not read, so `not_stated` and accepted as before: a block continued over a page break, an engine in a
   heading without parentheses past the next numbered step, an engine label after its figure,
   "(2.4L)/(1.8L)" labels, and prose. The planner (P6) and retrieval (P4) do not apply the check.
+
+## 2026-11-29 — N5 P3 review remediation: four bypasses closed, per-claim engine line
+
+An independent review of PR #210 (Codex, 2026-11-28, head `559946a`) requested changes. Every finding
+was reproduced before any change, through the real `POST /api/ask` route with only retrieval and the
+model reply injected; findings, root causes, and dispositions are in
+`docs/evals/n5-p3-independent-review-2026-11-28.md`. Base `559946a`. No model call, prompt, retrieval,
+or embedding change.
+
+### What changed
+
+- **Tagger (`scope-v1` → `scope-v2`):** an engine code is a row label only in a label position
+  (colon, an "engine" word and a colon, a figure, or a capitalized word after it; parentheses; "for",
+  "w/", or an exclusion word before it). Any other code is a `mention` and leaves the stretch after it
+  `unresolved` until the next label, numbered step, or title, unless it repeats the engine in force.
+- **Claim engines:** only the car's own "1.8L (2ZR-FE)" is skipped in a claim; "1.8L (2AZ-FE)" counts.
+- **Exclusions:** accepted claims carry `applicability: { verdict, engine, excludedEngine }`; `engine`
+  is always the owner's for `applies`, and "Except 2AZ-FE" sets `excludedEngine`. The response contract
+  checks the three together.
+- **Statements:** a quoted stretch holding only a label's words is skipped; a quote spanning another
+  engine's scope and any other is refused (`variant_unresolved`, detail `mixed_quote`).
+- **Stored scope:** trusted only when every value is one the tagger writes, not only the version.
+- **Ask page:** one "Engine:" line per verified claim, from a validated `applicability`; a missing or
+  inconsistent field reads "not checked", never a match.
+
+### Tests (synthetic text only)
+
+- 13 route-level tests (`askRouteApplicability.test.js`): **11 fail on `559946a`** (the defects on the
+  answer itself, the controls only on the new field), all pass now. 6 tagger, 6 helper, 5 contract, and
+  2 client tests; 7 oracle rows (34 `N5-AP-*` in all: 21 must-reject, 13 controls — on `559946a` exactly
+  the 4 new must-reject rows fail; on `52468f8` all 21 fail; every control passes on both).
+- Mutation check: 12 server and 3 client mutations, each disabling one new protection, each caught (1
+  to 5 failing tests).
+- `eval:replay` 0 of 9 and 0 of 12 verdicts changed (synthetic and row-scoped captures; no engine
+  markers, unknown engine); `eval:planner:replay` 0 of 11 claim verdicts, 0 statuses, readiness levels,
+  or draft notes; `eval:retrieval` 12/12.
+
+### Measured (2026-11-29 `VACUUM INTO` snapshot, read-only; scopes filled on two copies)
+
+The live library still has no engine code and has not applied migration 008. One copy was tagged with
+`559946a`'s rules (`scope-v1`), the other with this branch's (`scope-v2`): 20,447 of 20,447 each, with
+identical entry-scope counts (not stated 19,757, 2ZR-FE 580, 2AZ-FE 65, unresolved 45). Probe: every
+sentence of every chunk, quoted whole as its own claim — those printing a specification (12,941), and
+in chunks printing an engine code or holding a stored scope, the rest as instructions (36,687) — judged
+with 2ZR-FE saved and with none. This probe differs from the P3 entry's (no table-row split), so only
+its head-vs-branch difference is meaningful.
+
+| | 2ZR-FE saved | None saved |
+| --- | --- | --- |
+| Specification verdicts changed | **0** of 12,941 (7,186 accepted at both) | **0** (6,916 at both) |
+| Instructions newly refused (`mixed_quote`) | **306** of 36,687, in 49 documents | 55 |
+| Instructions `unresolved` → `applies` | 138 | — |
+
+- **The 306**, classified by the code the quote prints: 235 print only the other engine (a step titled
+  "… (for 2AZ-FE)" quoted with its title, a "HINT: for 2AZ-FE."), 50 print both engines' text (the
+  probe's sentence ran across a block boundary, e.g. from a 2AZ-FE cross-reference into the 2ZR-FE
+  one), 21 start inside a stretch an earlier block or the stored scope gives to 2AZ-FE. Eleven
+  hand-read samples were all intended refusals or probe artefacts; a claim quoting only the 2ZR-FE
+  line still verifies.
+- **Engine scope at every printed number** (364,836), `559946a` vs branch rules, each seeded with its
+  copy's stored scope: **0 changed**. Only 22 codes in the library become mentions — mostly OCR'd legend
+  keys ("+8: 2ZR-FE"), one bulletin sentence, and codes cut at a chunk edge — and no printed number's
+  scope moved. Fix 1 closes a synthetic bypass the library does not contain.
+- Fixes 2 and 3 cannot show here (manual sentences never write "1.8L (2AZ-FE)"; the exclusion fix
+  changes a reported field, not a verdict).
+- Probe outputs quoting real text stayed in the session scratch folder; the snapshot, both copies, the
+  outputs, and the temporary worktrees were deleted afterwards.
+
+### Still not established
+
+- **The paid `eval:answers` run is still owed** before merge (docs/quality-testing.md): how the current
+  model words its claims against these rules is unmeasured. Nothing here replaces it.
+- Limits kept, now with the per-claim line instead of silence: a block over a page break, an
+  unparenthesized heading past its next numbered step, a trailing engine label, size labels, a claim
+  naming an engine by size, a passing reference printed in a label shape, and two short "(for X)"
+  blocks read as a column header (a short step there is kept as `unresolved`).

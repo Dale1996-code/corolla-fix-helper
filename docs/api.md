@@ -717,24 +717,39 @@ a specification per engine, often in one table. The last check reads which engin
 chunk prints the claim's figure for, with the applicability tagger
 (`services/applicabilityScope.js`): an article title ("Replacement (2AZ-FE)"), a "(for 2AZ-FE)"
 block, a "2AZ-FE engine:" row label, an exclusion ("Except 2ZR-FE"), a legend, a column header.
+An engine code is a row label only in a label position — followed by a colon, an "engine" word
+and a colon, a figure, or a capitalized word; in parentheses; or right after "for", "w/", or an
+exclusion word. Named in passing ("use the same tool as the 2ZR-FE") it is a **mention**: it
+cannot say which engine the text after it covers, so that stretch reads `unresolved` until the
+next label, numbered step, or title — unless it repeats the engine already in force (PR #210
+review; before, a mention was read as a row label and handed the next figure to that engine).
 It starts from the scope the chunk's first word sat in on its page (stored per chunk by N5 P2)
-when that was stored by the current tagger version; otherwise the chunk is read on its own. The
-ALLDATA account header ("…Corolla L4-1.8L (2ZR-FE)") and the vehicle designation "1.8L
-(2ZR-FE)" are never read as evidence. The scope is taken at the figure itself — every place the
+when that was stored by the current tagger version (`scope-v2`) and every stored value is one
+the tagger writes — a known code on its own axis, under a kind that carries a value, with no
+extra field; otherwise the chunk is read on its own. The ALLDATA account header ("…Corolla
+L4-1.8L (2ZR-FE)") and the vehicle designation "1.8L (2ZR-FE)" are never read as evidence in
+the manual's text. In a CLAIM, only the car's own "1.8L (2ZR-FE)" is skipped: "For the 1.8L
+(2AZ-FE)" names the 2AZ-FE and is compared like any other engine the claim names. The scope is taken at the figure itself — every place the
 quote prints it, and in a multi-row quote only in the rows naming the claim's part — and
 compared with the engine code saved in Settings → Variant details and with any engine the claim
 names. The best placement decides:
 
 | Verdict | When | A claim with a figure | A claim with none |
 | --- | --- | --- | --- |
-| `applies` | The source scopes the figure to the owner's engine | accepted; `applicability: { "verdict": "applies", "engine": "2ZR-FE" }` | accepted |
-| `not_stated` | No engine marker covers it (most of the library) | accepted; `{ "verdict": "not_stated", "engine": null }` — never reported as applying | accepted |
-| `unresolved` | A column header, legend, or unreadable code; a block inherited from before the chunk whose title is unknown; no engine code saved; or the claim names an engine the source does not scope the figure to | rejected, `variant_unresolved` | accepted; `{ "verdict": "unresolved", "engine": null }` |
+| `applies` | The source scopes the figure to the owner's engine, or excludes another one ("Except 2AZ-FE") | accepted; `applicability: { "verdict": "applies", "engine": "2ZR-FE", "excludedEngine": null }`, or `"excludedEngine": "2AZ-FE"` for an exclusion — `engine` is always the owner's, never the excluded code | accepted |
+| `not_stated` | No engine marker covers it (most of the library) | accepted; `{ "verdict": "not_stated", "engine": null, "excludedEngine": null }` — never reported as applying | accepted |
+| `unresolved` | A column header, legend, unreadable code, or passing mention; a block inherited from before the chunk whose title is unknown; no engine code saved; or the claim names an engine the source does not scope the figure to | rejected, `variant_unresolved` | accepted; `{ "verdict": "unresolved", "engine": null, "excludedEngine": null }` — but rejected (`variant_unresolved`, `mixed_quote`) when the quote also prints another engine's text |
 | `other_variant` | The source scopes it to another engine, or the claim names a different engine than the source | rejected, `wrong_variant` | rejected, `wrong_variant` |
+
+A claim with no figure is judged over the stretch its quote covers, skipping the label itself (a
+quote starting on "<2AZ-FE>" or "(for 2AZ-FE)" is judged by the text under it, so it is the
+2AZ-FE's). The response contract checks the three fields together: `engine` and
+`excludedEngine` are engine codes only with `applies` and `null` otherwise, and never the
+same code.
 
 The server-side `detail` (not in the response) says which: `other_engine`,
 `claim_engine_contradicted`, `scope_unresolved`, `owner_engine_unknown`,
-`claim_engine_not_stated`, or `not_placed`. The gap names the other engine ("the manual gives
+`claim_engine_not_stated`, `mixed_quote`, or `not_placed`. The gap names the other engine ("the manual gives
 this for another engine, 2AZ-FE") but never the figure. A value both engines print verifies when
 the quote prints it in the owner's block; quoted from the other engine's block alone it is refused
 even though the number is the same (the claim must cite the owner's block). Only the engine axis
@@ -746,11 +761,19 @@ says what the page prints, not that a claim is right for the car.
 tagger version, is read on its own and cannot see a block or title that began before it; a block
 continued over a page break, an engine named in a heading without parentheses past the next
 numbered step, an engine label printed after its figure, and "(2.4L)"/"(1.8L)" size labels all
-read `not_stated` and are accepted, as before P3. The Repair Planner and retrieval do not apply
-this check (N5 P6, P4), and the Ask page does not show the verdict yet (P4). Measured on a copy
-of the library: of 33,567 self-quoting specification sentences the verifier already accepted,
-243 are newly refused with the engine code set to 2ZR-FE (136 another engine's figure) and
-1,346 with none saved; see `docs/evals/ask-rag-iteration-log.md`, "N5 P3".
+read `not_stated` and are accepted, as before P3 — and the Ask page now says so beside each
+such claim ("Engine: the cited text does not say which engine this is for. Check that the page
+covers your engine."), as it says "gives this for the 2ZR-FE" beside an `applies` claim and
+"not checked" for a missing or inconsistent field. Also not covered: a claim naming an engine
+by size ("the 2.4L") is not compared, and two "(for X)" blocks less than 40 characters apart
+with no figure between them read as a column header, so a short step inside one is
+`unresolved` and kept (a figure there is refused). The Repair Planner and retrieval do not
+apply this check (N5 P6, P4). Measured on a copy of the library: of 33,567 self-quoting
+specification sentences the verifier already accepted, 243 are newly refused with the engine
+code set to 2ZR-FE (136 another engine's figure) and 1,346 with none saved; the review fixes
+changed no specification verdict and newly refuse 306 of 36,687 instruction quotes, each
+printing another engine's text; see `docs/evals/ask-rag-iteration-log.md`, "N5 P3" and "N5 P3
+review remediation".
 
 **`printedFigures`** (owner decision D1). Each verified claim lists, for every
 unit-bearing figure it states, the quote's own text for the figure that matched —

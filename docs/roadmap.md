@@ -614,9 +614,21 @@ P0–P6, one PR each.
   engine code in Settings (it is unset in the live library, so until then every engine-scoped
   specification is refused), and run the backfill (decision 9), without which a chunk is judged
   by its own text and cannot see a block or title that began before it.
+  **Independent review (Codex, 2026-11-28) and remediation (2026-11-29):** four bypasses fixed
+  test-first on the same branch — an engine named in passing no longer opens a row (a
+  "mention", tagger `scope-v2`), an engine a claim names after "1.8L" is compared, an
+  exclusion reports the owner's engine and the excluded one apart (`excludedEngine`, checked
+  by the response contract), and an instruction quoted with another engine's heading, or
+  running into that engine's block, is refused. A stored scope is trusted only when every value
+  is one the tagger writes. The Ask page now shows, beside each verified claim, which engine its
+  cited text gives it for, or that it names none. On the snapshot copy, no specification
+  verdict changed and 306 of 36,687 instruction quotes are newly refused, each printing another
+  engine's text. Findings, dispositions, and limits:
+  `docs/evals/n5-p3-independent-review-2026-11-28.md`.
 
 *Remaining, per the design's section 7:* P4 keeps other-variant chunks out of retrieval and
-labels scope in the prompt and the answer (including a UI line for `applicability`); P5 takes
+labels scope in the prompt (the per-claim UI line for `applicability` landed with the P3
+review remediation); P5 takes
 the other axes (plant, VSC, transmission, Smart Key) one at a time; P6 gives the Repair Planner
 the same check (the audit's group G rows, `N5-P6-*`). Of the five residual risks the P1 review
 recorded, one is settled (P3 does not reuse the label sampler's unit pattern), one is unchanged
@@ -929,7 +941,9 @@ These block or reshape items above and cannot be answered from the repository.
    a plan is complete.
 9. **When to apply the N5 scope backfill to the live library.** The command is
    `npm run backfill:applicability -- --apply`; stop the app and take a backup first. Since
-   **N5** P3 the Ask verifier reads it: until it runs, each chunk is judged by its own text, so
+   **N5** P3 the Ask verifier reads it, and only a scope stored under the current tagger rules
+   (`scope-v2` since the P3 review; a `scope-v1` row is stale and re-tagged by the same
+   command): until it runs, each chunk is judged by its own text, so
    a later page of a 2AZ-FE article, or a later chunk inside a "(for 2AZ-FE)" block, is read as
    naming no engine and its figure is accepted as `not_stated` (as before P3). Related: the
    engine code in Settings → Variant details is also unset; until it is saved, every

@@ -3049,10 +3049,10 @@ test("the reported defect: a 2AZ-FE figure no longer verifies a 2ZR-FE claim (N5
 
 test("an accepted claim says what the source states about the engine, and nothing more", () => {
   const own = verifyScoped("The oil drain plug torque is 37 N*m.", "2ZR-FE engine: oil drain plug 37 N*m", "2ZR-FE engine: oil drain plug 37 N*m");
-  assert.deepEqual(own.documentSupported[0].applicability, { verdict: "applies", engine: "2ZR-FE" });
+  assert.deepEqual(own.documentSupported[0].applicability, { verdict: "applies", engine: "2ZR-FE", excludedEngine: null });
 
   const unmarked = verifyScoped("The oil drain plug torque is 37 N*m.", "Oil drain plug 37 N*m", "Oil drain plug 37 N*m");
-  assert.deepEqual(unmarked.documentSupported[0].applicability, { verdict: "not_stated", engine: null });
+  assert.deepEqual(unmarked.documentSupported[0].applicability, { verdict: "not_stated", engine: null, excludedEngine: null });
 });
 
 test("with no engine code saved, an engine-scoped figure is refused and the gap says why", () => {
@@ -3089,7 +3089,7 @@ test("a current stored entry scope is read from the chunk; a stale one is ignore
     scopeAtStart: inside2az,
     scopeVersion: "scope-v0",
   });
-  assert.deepEqual(stale.documentSupported[0].applicability, { verdict: "not_stated", engine: null });
+  assert.deepEqual(stale.documentSupported[0].applicability, { verdict: "not_stated", engine: null, excludedEngine: null });
 });
 
 test("in a two-engine table the claim's own row decides, not a row printing the same number for another part", () => {
@@ -3099,7 +3099,7 @@ test("in a two-engine table the claim's own row decides, not a row printing the 
   assert.equal(cap.rejected[0]?.reason, "wrong_variant");
 
   const plug = verifyScoped("The oil drain plug torque is 37 N*m.", chunkText, chunkText);
-  assert.deepEqual(plug.documentSupported[0]?.applicability, { verdict: "applies", engine: "2ZR-FE" });
+  assert.deepEqual(plug.documentSupported[0]?.applicability, { verdict: "applies", engine: "2ZR-FE", excludedEngine: null });
 });
 
 test("earlier checks still decide first: a wrong unit-column figure is refused as before (N4-U)", () => {

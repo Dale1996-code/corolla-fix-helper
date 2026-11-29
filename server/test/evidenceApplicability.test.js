@@ -306,3 +306,113 @@ test("a step printed only for another engine is refused; an unmarked or unclear 
   });
   assert.equal(mentions.accept, true);
 });
+
+// ---- Independent review of PR #210 (2026-11-28) ----
+
+test("review 2: an engine a claim names after '1.8L' is counted unless it is the car's own 2ZR-FE", () => {
+  // The designation exemption exists because "1.8L (2ZR-FE)" names this car.
+  // "1.8L (2AZ-FE)" names no car: it is an explicit other engine, and a claim
+  // that says it must be compared, not waved through.
+  assert.deepEqual(claimEngines("For the 1.8L (2AZ-FE), the torque is 40 N*m."), {
+    engines: ["2AZ-FE"],
+    unreadable: false,
+  });
+  assert.deepEqual(claimEngines("For the 1.8L 2AZ-FE, the torque is 40 N*m."), { engines: ["2AZ-FE"], unreadable: false });
+  assert.deepEqual(claimEngines("For the 1.8L (2ZR-FE), the torque is 40 N*m."), { engines: [], unreadable: false });
+  assert.deepEqual(claimEngines("For the Corolla L4-1.8L (2ZR-FE), the torque is 40 N*m."), {
+    engines: [],
+    unreadable: false,
+  });
+});
+
+test("review 3: an exclusion applies to the owner and reports the owner's engine, never the excluded one", () => {
+  const verdict = judgeFigure({ chunkText: "<Except 2AZ-FE> Oil drain plug 40 N*m", figure: "40" });
+  assert.deepEqual(
+    { accept: verdict.accept, verdict: verdict.verdict, engine: verdict.engine, excludedEngine: verdict.excludedEngine },
+    { accept: true, verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" }
+  );
+
+  const named = judgeFigure({ chunkText: "2ZR-FE engine: oil drain plug 37 N*m", figure: "37" });
+  assert.deepEqual([named.engine, named.excludedEngine], ["2ZR-FE", null]);
+
+  const unmarked = judgeFigure({ chunkText: "Oil drain plug 37 N*m", figure: "37" });
+  assert.deepEqual([unmarked.verdict, unmarked.engine, unmarked.excludedEngine], ["not_stated", null, null]);
+});
+
+test("review 4: a statement quoted with another engine's heading is that engine's", () => {
+  const chunkText = "<2AZ-FE> Tighten the cover securely.";
+  for (const quote of ["Tighten the cover securely.", "<2AZ-FE> Tighten the cover securely.", "2AZ-FE> Tighten the cover securely."]) {
+    const verdict = judgeStatement({ chunkText, quote, claimText: "Tighten the cover securely." });
+    assert.deepEqual([verdict.accept, verdict.reason], [false, "wrong_variant"], quote);
+  }
+
+  const heading = judgeStatement({
+    chunkText: "(for 2AZ-FE) Tighten the cover securely.",
+    quote: "(for 2AZ-FE) Tighten the cover securely.",
+    claimText: "Tighten the cover securely.",
+  });
+  assert.deepEqual([heading.accept, heading.reason], [false, "wrong_variant"]);
+
+  const owner = judgeStatement({
+    chunkText: "<2ZR-FE> Tighten the cover securely.",
+    quote: "<2ZR-FE> Tighten the cover securely.",
+    claimText: "Tighten the cover securely.",
+  });
+  assert.deepEqual([owner.accept, owner.verdict, owner.engine], [true, "applies", "2ZR-FE"]);
+});
+
+test("review 4: a statement quote running into another engine's block is refused; one running into unmarked text is kept", () => {
+  const both = judgeStatement({
+    chunkText: "(for 2ZR-FE) Tighten the cover bolts securely in a crisscross pattern. (for 2AZ-FE) Tighten the cover by hand.",
+    quote: "(for 2ZR-FE) Tighten the cover bolts securely in a crisscross pattern. (for 2AZ-FE) Tighten the cover by hand.",
+    claimText: "Tighten the cover securely, then by hand.",
+  });
+  assert.deepEqual([both.accept, both.reason, both.detail], [false, "variant_unresolved", "mixed_quote"]);
+
+  const intoUnmarked = judgeStatement({
+    chunkText: "Remove the cover. 3. INSTALL COVER (for 2ZR-FE) Tighten the cover securely.",
+    quote: "Remove the cover. 3. INSTALL COVER (for 2ZR-FE) Tighten the cover securely.",
+    claimText: "Remove and then tighten the cover.",
+  });
+  assert.deepEqual([intoUnmarked.accept, intoUnmarked.verdict], [true, "unresolved"]);
+});
+
+test("stored scope: every value is checked, not only the version", () => {
+  const current = (scope) => readEntryScope(JSON.stringify(scope), ENTRY_SCOPE_VERSION);
+
+  for (const bad of [
+    // A value the tagger never writes -- "except BANANA" would apply to every engine.
+    { engine: { value: "BANANA", exclude: true, kind: "inline_for" }, plant: null },
+    // A plant on the engine axis, an engine on the plant axis.
+    { engine: { value: "TMC", exclude: false, kind: "row_label" }, plant: null },
+    { engine: null, plant: { value: "2ZR-FE", exclude: false, kind: "row_label" } },
+    // A value under a kind that never carries one.
+    { engine: { value: "2ZR-FE", exclude: false, kind: "legend" }, plant: null },
+    { engine: { value: "2ZR-FE", exclude: false, kind: "mention" }, plant: null },
+    // A kind only the verifier makes, never stored.
+    { engine: { unresolved: true, kind: "inherited_block" }, plant: null },
+    // An extra field: not what the tagger writes.
+    { engine: { value: "2ZR-FE", exclude: false, kind: "article_title", note: "x" }, plant: null },
+    { engine: null, plant: null, extra: 1 },
+    // A lowercase spelling the tagger never stores.
+    { engine: { value: "2zr-fe", exclude: false, kind: "article_title" }, plant: null },
+  ]) {
+    assert.deepEqual(current(bad), { status: "unreadable", scope: null }, JSON.stringify(bad));
+  }
+
+  for (const good of [
+    { engine: { value: "2AZ-FE", exclude: true, kind: "diagram_title" }, plant: { value: "TMC", exclude: true, kind: "inline_for" } },
+    { engine: { unresolved: true, kind: "mention" }, plant: null },
+    { engine: { unresolved: true, kind: "article_title" }, plant: { unresolved: true, kind: "legend" } },
+    { engine: null, plant: null },
+  ]) {
+    assert.deepEqual(current(good), { status: "current", scope: good }, JSON.stringify(good));
+  }
+});
+
+test("stored scope: an inherited mention reads unresolved until the chunk's own label", () => {
+  const entry = { engine: { unresolved: true, kind: "mention" }, plant: null };
+  const chunkText = "Oil drain plug 40 N*m 2ZR-FE engine: filter cap 25 N*m";
+  assert.equal(judgeFigure({ chunkText, figure: "40", entry }).detail, "scope_unresolved");
+  assert.equal(judgeFigure({ chunkText, figure: "25", entry }).verdict, "applies");
+});

@@ -383,11 +383,37 @@ residual risks were ruled rather than fixed, and P3 must handle them before it e
   replay was replaced by a free offline measurement on a `VACUUM INTO` copy (iteration log, "N5
   P3"); the verified eval set is not re-run (paid).
 
+**P3 review remediation (2026-11-29).** An independent review of PR #210 found four bypasses and
+three gaps (`docs/evals/n5-p3-independent-review-2026-11-28.md`). Changed, each test-first:
+
+- **Mentions are not row labels.** A code is a row label only in a label position (a colon, an
+  "engine" word and a colon, a figure, or a capitalized word after it; parentheses; "for", "w/",
+  or an exclusion word before it). Any other code is a `mention`: unless it repeats the engine in
+  force, the stretch after it reads `unresolved` until the next label, numbered step, or title.
+  The tagger version is now `scope-v2`. In the library, 22 codes become mentions and no printed
+  number changes scope.
+- **A claim's engine is always compared.** On the claim side only the car's own "1.8L (2ZR-FE)" is
+  skipped; "1.8L (2AZ-FE)" names the 2AZ-FE.
+- **Exclusions are reported apart.** `applies` carries the owner's engine in `engine` and the
+  excluded code in `excludedEngine`; the response contract rejects the two being equal, or either
+  being set without `applies`.
+- **A statement is judged by its text, not its label.** A quoted stretch holding only a label's
+  own words ("<", "(for ") is skipped; a quote whose text spans another engine's scope and any
+  other is refused (`variant_unresolved`, `mixed_quote`).
+- **Stored scope values are validated**, not only the version: a known code on its own axis,
+  under a kind that carries a value, with no extra field.
+- **The Ask page shows the verdict per claim** (part of P4's UI line, brought forward): "Engine:
+  the cited text gives this for the 2ZR-FE", "… every engine except the 2AZ-FE", "… does not say
+  which engine this is for. Check that the page covers your engine.", or "not checked" for a
+  missing or inconsistent field.
+
 **P3 prerequisites, status:** (1) continuation over a page break — not fixed; it reads `not_stated`
-and is accepted, as before P3. (2) unparenthesized headings — read as a row label until the next
+and is accepted, as before P3, now with the per-claim "does not say which engine" line. (2) unparenthesized headings — read as a row label until the next
 numbered step, then `not_stated`; not fixed. (3) a lost article line — unchanged; absent from the
 current library. (4) the sampler's unit pattern — not reused. (5) "(2.4L)/(1.8L)" labels — not read;
-not measured; open.
+not measured; open. (1), (2), and (5), and an engine label printed after its figure, are the
+cases the review asked to surface per claim; they now carry that line rather than being refused,
+because nothing in the text pairs the figure with an engine.
 
 **Rollback.** P1 changes nothing. P2's columns are additive and harmless if unused (never edit an
 applied migration). P3 and P4 revert with `git revert`, and the shadow step means enforcement only
