@@ -59,7 +59,7 @@ function getExistingDocumentByHash(fileMd5) {
 
   return db
     .prepare(`
-      SELECT id, original_filename, stored_filename, extraction_status
+      SELECT id, original_filename, stored_filename, extraction_status, archived_at
       FROM documents
       WHERE file_md5 = ?
       LIMIT 1
@@ -164,6 +164,9 @@ async function importSinglePdf(filePath, options, report, deps = {}) {
       reason: "duplicate_md5",
       existingDocumentId: duplicateByHash.id,
       existingFilename: duplicateByHash.original_filename,
+      // Archived documents keep their file_md5, so re-importing a source folder
+      // can never bring an archived PDF back as a new active document.
+      existingDocumentArchived: Boolean(duplicateByHash.archived_at),
       imageOnly: existingDocumentIsImageOnly(duplicateByHash),
     });
     return;
@@ -316,6 +319,13 @@ export function formatImportReport(report) {
     `Failed: ${report.failed}`,
     `IMAGE-ONLY: ${report.imageOnly}`,
   ];
+
+  const archivedDuplicates = report.results.skipped.filter((skip) => skip.existingDocumentArchived);
+  if (archivedDuplicates.length) {
+    lines.push(
+      `Skipped as copies of ARCHIVED documents (not reactivated; restore them with npm run library:archive -- --restore): ${archivedDuplicates.length}`
+    );
+  }
 
   if (report.results.failed.length) {
     lines.push("", "Failed files:");

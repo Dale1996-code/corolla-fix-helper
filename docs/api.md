@@ -35,6 +35,7 @@ Every HTTP endpoint the Corolla Fix Helper server exposes, grounded in the route
 | `GET /api/documents/:id/file` | Open the stored PDF |
 | `POST /api/documents/:id/extract` | Re-run text extraction |
 | `PUT /api/documents/:id` | Edit metadata / favorite / bookmark / tags |
+| `POST /api/documents/:id/archive`, `POST /api/documents/:id/restore` | Soft-archive a document out of the active library, or bring it back (nothing deleted) |
 | `DELETE /api/documents/:id` | Delete document + full cleanup |
 | `GET /api/search` (+ `/documents`, `/symptoms`, `/procedures`, `/notes`) | Keyword search per section — the UI's **Search** sections |
 | `POST /api/ask` | **Ask AI** — grounded Q&A over your PDFs (RAG) |
@@ -109,13 +110,14 @@ With `?limit=25&offset=0`, pages through instead. `limit` defaults to 50 and is 
 { "documents": [ ... ], "total": 1443, "matched": 31, "limit": 25, "offset": 0 }
 ```
 
-`total` is always the whole library; `matched` is how many documents the filters below leave (equal to `total` with none). Both modes accept the same optional filters and ordering, all applied by the server over the **whole** library before paging:
+`total` is the whole library in the chosen archive view; `matched` is how many documents the filters below leave (equal to `total` with none). Both modes accept the same optional filters and ordering, all applied by the server over the **whole** library before paging:
 
 | Param | Values |
 | --- | --- |
 | `system`, `documentType` | exact match |
 | `tag` | exact match, case-insensitive |
 | `favorite`, `bookmarked` | `true` (only those) or `false` (all but those); anything else applies no filter |
+| `archived` | omitted (or any other value): the **active** library only. `only`: archived documents only. `all`: both. See [Soft archive](#soft-archive) |
 | `sort` | `newest` / `oldest` (by last update, falling back to created) or `title_asc` (the browser's `localeCompare` order with base sensitivity, pinned to `en-US`: case- and accent-insensitive, with symbol- and emoji-led titles before digits and letters; sorted on the server over every matching document before paging); anything else keeps the default order |
 
 Every ordering ends in `id`, so no document appears on two pages or none. A repeated parameter (`?system=a&system=b`) is ignored rather than read as a list. Rows are the same slim list shape as before — no `extractedText`.
@@ -126,7 +128,7 @@ Every ordering ends in `id`, so no document appears on two pages or none. A repe
 
 ### `GET /api/documents/:id`
 
-`{ "document": { ... } }` in the list's shape, `400` for a non-numeric id, `404` for one that does not exist. The Documents page uses it to open a record that is not on the page on screen (a deep link, or a document a filter hides).
+`{ "document": { ... } }` in the list's shape, `400` for a non-numeric id, `404` for one that does not exist. An **archived** document is still returned (with `archivedAt` set), so a repair-history or checklist source, an old link, or the PDF itself keeps opening. The Documents page uses it to open a record that is not on the page on screen (a deep link, or a document a filter hides).
 
 ### `POST /api/documents/upload`
 
@@ -159,8 +161,10 @@ Upload also extracts text (with OCR on low-text pages when tools are installed) 
 The same bytes are never stored twice (audit 1B-03). The upload records the file's MD5 in `file_md5`, and a file already in the library, under any filename, is a `409` that names the document holding it. Nothing is written:
 
 ```json
-{ "error": "This PDF is already uploaded as \"Brake Service Guide\".", "existingDocument": { "id": 42, "title": "Brake Service Guide" } }
+{ "error": "This PDF is already uploaded as \"Brake Service Guide\".", "existingDocument": { "id": 42, "title": "Brake Service Guide", "archived": false } }
 ```
+
+When the bytes belong to an **archived** document, `existingDocument.archived` is `true` and the error says to restore that document instead. The upload never reactivates it and never stores a second copy; `npm run import` skips the same file the same way (`existingDocumentArchived: true` in its report).
 
 Two simultaneous uploads of the same new file store exactly one document; the other gets the same `409`.
 
@@ -183,6 +187,18 @@ $body = @{ isFavorite = $true; tags = @("torque-specs", "front-end") } | Convert
 Invoke-RestMethod -Method Put -Uri http://localhost:4000/api/documents/12 `
   -ContentType "application/json" -Body $body
 ```
+
+### Soft archive
+
+`POST /api/documents/:id/archive` with `{ "reason": "Except TMC Made diagram" }` (a reason is required; it goes to the audit log), and `POST /api/documents/:id/restore` with `{}`. Both return `{ "change": { "documentId", "status", ... }, "document": { ... } }`, where `status` is `archive` / `already_archived` / `restore` / `not_archived`. A repeat is a no-op, not an error. `400` for a bad id or a missing reason, `404` for a document that does not exist. Like every `/api` write, both are refused cross-site (`403`).
+
+An archived document:
+
+- is **never evidence**: keyword retrieval, the embedding cache, and hybrid retrieval skip it, so Ask, the Repair Planner, and procedure suggestions never see it. That holds in a running server even when the change was made by `npm run library:archive` in another process, because the embedding cache is keyed on the library generation;
+- leaves the active library: `GET /api/documents` (unless `archived=only|all`), `/api/search/documents` and every record picker, and the dashboard;
+- keeps everything else exactly: its row, chunks, embeddings, tags, links, provenance rows, and stored PDF. `GET /api/documents/:id` and `/file` still work, and existing symptom, procedure, checklist, and repair-history links keep pointing at it.
+
+Every document payload carries `archivedAt`, `archivedReason`, and `archiveBatch` (all `null` for an active document). Batches and the audit log are managed with `npm run library:archive`; see `docs/library-archive.md`.
 
 ### `DELETE /api/documents/:id`
 

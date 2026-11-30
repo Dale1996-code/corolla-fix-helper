@@ -197,7 +197,9 @@ test("1B-03: the 409 names the existing document and stores nothing", async () =
 
   assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
   assert.equal(duplicate.body.error, `This PDF is already uploaded as "${existing.title}".`);
-  assert.deepEqual(duplicate.body.existingDocument, { id: existing.id, title: existing.title });
+  // `archived` says whether those bytes belong to a soft-archived document, so
+  // the client can offer restore instead of upload (documentArchiveRoutes.test.js).
+  assert.deepEqual(duplicate.body.existingDocument, { id: existing.id, title: existing.title, archived: false });
   assert.equal(db.prepare("SELECT COUNT(*) AS c FROM documents").get().c, countBefore);
   assert.deepEqual(fs.readdirSync(process.env.UPLOADS_DIR).sort(), filesBefore);
 });

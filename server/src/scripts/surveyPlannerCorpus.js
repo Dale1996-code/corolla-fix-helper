@@ -46,6 +46,7 @@ import { PLANNER_SCENARIOS } from "../evals/plannerScenarios.js";
 import { EVIDENCE_CONTEXT_CHAR_LIMIT, MAX_SEARCH_RESULTS } from "../services/agent/repairTools.js";
 import { extractSpecNumbers } from "../services/askEvidenceContract.js";
 import { DEFAULT_MAX_CHUNKS_PER_SOURCE, diversifyRankedChunks } from "../services/retrievalDiversity.js";
+import { activeDocumentSqlFor } from "../services/documentArchiveService.js";
 
 export const EVIDENCE_WINDOW_CHARS = EVIDENCE_CONTEXT_CHAR_LIMIT;
 export const PROBE_TOP_K = MAX_SEARCH_RESULTS;
@@ -231,7 +232,11 @@ export function loadCorpus(db) {
   const documents = new Map();
 
   for (const row of /** @type {any[]} */ (
-    db.prepare("SELECT id, title, original_filename, stored_filename, file_path, system, extraction_status, extracted_text FROM documents").all()
+    db
+      .prepare(
+        `SELECT id, title, original_filename, stored_filename, file_path, system, extraction_status, extracted_text FROM documents WHERE ${activeDocumentSqlFor(db)}`
+      )
+      .all()
   )) {
     const id = Number(row.id);
     documents.set(id, {
@@ -246,7 +251,14 @@ export function loadCorpus(db) {
   }
 
   const chunks = /** @type {any[]} */ (
-    db.prepare("SELECT id, document_id, page_number, chunk_index, chunk_text FROM document_chunks").all()
+    // Active documents only, as retrieval reads them (an archived document is
+    // never evidence); every document on a snapshot taken before migration 009.
+    db
+      .prepare(
+        `SELECT id, document_id, page_number, chunk_index, chunk_text FROM document_chunks
+         WHERE document_id IN (SELECT id FROM documents WHERE ${activeDocumentSqlFor(db)})`
+      )
+      .all()
   ).map((row) => {
     const document = documents.get(Number(row.document_id));
     const chunkText = row.chunk_text ?? "";
@@ -569,7 +581,12 @@ function s8Precondition(db) {
     byRule[match.ruleId] = (byRule[match.ruleId] ?? 0) + 1;
   }
   const belt = /** @type {any} */ (
-    db.prepare("SELECT COUNT(*) AS n FROM document_chunks WHERE chunk_text LIKE '%belt%'").get()
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM document_chunks
+         WHERE chunk_text LIKE '%belt%' AND document_id IN (SELECT id FROM documents WHERE ${activeDocumentSqlFor(db)})`
+      )
+      .get()
   );
 
   return {

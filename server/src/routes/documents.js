@@ -4,6 +4,7 @@ import multer from "multer";
 import { Router } from "express";
 import { config } from "../config.js";
 import {
+  changeDocumentArchiveState,
   countDocuments,
   createDocument,
   deleteDocument,
@@ -81,15 +82,18 @@ function readDocumentListOptions(request) {
     favorite: getQueryString(request, "favorite"),
     bookmarked: getQueryString(request, "bookmarked"),
     tag: getQueryString(request, "tag"),
+    archived: getQueryString(request, "archived"),
     sort: DOCUMENT_LIST_SORT_KEYS.includes(sort) ? sort : "",
   };
 }
 
 documentsRouter.get("/", (request, response) => {
-  // `total` is always the whole library; `matched` is how many documents the
-  // filters leave. They are equal when no filter is applied.
-  const total = countDocuments();
+  // `total` is the whole library in the chosen archive view (the active
+  // library by default; `?archived=only` or `all` otherwise); `matched` is how
+  // many documents the other filters leave. They are equal when no other filter
+  // is applied.
   const options = readDocumentListOptions(request);
+  const total = countDocuments({ archived: options.archived });
 
   // Backward compatible: with no `limit` query, return every document. No page
   // asks for that any more -- since N7 every link picker searches
@@ -329,6 +333,44 @@ documentsRouter.post("/:id/extract", async (request, response) => {
     document: updatedDocument,
   });
 });
+
+// Soft archive and restore (library cleanup). Both keep the row, chunks,
+// embeddings, links, and PDF untouched; only the archive columns change and
+// the change is journalled. A repeated call is a no-op that reports
+// `already_archived` / `not_archived`. Writes, so the request guard's
+// same-origin rule applies as it does to every /api write.
+function handleArchiveChange(action) {
+  return (request, response) => {
+    const documentId = parsePositiveInt(request.params.id);
+
+    if (documentId === null) {
+      response.status(400).json({ error: "Document ID must be a positive number." });
+      return;
+    }
+
+    if (!getDocumentFileLocation(documentId)) {
+      response.status(404).json({ error: "Document not found." });
+      return;
+    }
+
+    const reason = typeof request.body?.reason === "string" ? request.body.reason : "";
+
+    if (action === "archive" && !reason.trim()) {
+      response.status(400).json({ error: "Give a reason for archiving; it is kept in the audit log." });
+      return;
+    }
+
+    try {
+      const change = changeDocumentArchiveState(documentId, action, reason);
+      response.json({ change, document: getDocument(documentId) });
+    } catch (error) {
+      response.status(400).json({ error: error.message || `Could not ${action} the document.` });
+    }
+  };
+}
+
+documentsRouter.post("/:id/archive", handleArchiveChange("archive"));
+documentsRouter.post("/:id/restore", handleArchiveChange("restore"));
 
 documentsRouter.delete("/:id", async (request, response) => {
   const documentId = parsePositiveInt(request.params.id);

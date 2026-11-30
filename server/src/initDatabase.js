@@ -651,6 +651,37 @@ function addDocumentChunkApplicabilityScope() {
   ensureColumn("document_chunks", "scope_version", "TEXT");
 }
 
+// Soft archive (library cleanup). A document with `archived_at` set leaves every
+// evidence-selection path but keeps its row, chunks, embeddings, links, and PDF,
+// so restore is exact. All three columns are nullable with no default: every
+// existing document reads as active after the upgrade, and nothing else is
+// touched. The log records every archive and restore. It deliberately has no
+// foreign key, so the audit trail outlives a later permanent delete. Its
+// largest id doubles as the library generation the embedding cache is keyed on
+// (services/documentArchiveService.js).
+function addDocumentArchive() {
+  ensureColumn("documents", "archived_at", "TEXT");
+  ensureColumn("documents", "archived_reason", "TEXT");
+  ensureColumn("documents", "archive_batch", "TEXT");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS document_archive_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_id INTEGER NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('archive', 'restore')),
+      batch TEXT,
+      reason TEXT,
+      source TEXT NOT NULL,
+      chunk_count INTEGER NOT NULL,
+      chunk_digest TEXT NOT NULL,
+      file_md5 TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_document_archive_log_document
+      ON document_archive_log (document_id, id);
+  `);
+}
+
 function seedVehicle() {
   // One-vehicle workspace: only insert when no vehicle exists at all. Matching
   // on the original year/make/model/trim would insert a second hidden row once
@@ -926,6 +957,7 @@ export function initializeDatabase() {
   runMigration("006_vehicle_applicability_profile", addVehicleApplicabilityProfile);
   runMigration("007_backfill_upload_file_md5", backfillUploadedDocumentMd5);
   runMigration("008_document_chunk_applicability_scope", addDocumentChunkApplicabilityScope);
+  runMigration("009_document_archive", addDocumentArchive);
 
   ensureAppSettingsRecord();
   seedVehicle();

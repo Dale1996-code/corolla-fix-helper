@@ -24,6 +24,13 @@ manifest.json        format version, app name, creation time, and database
                      restore accepts archives with or without it.
 ```
 
+Soft-archived documents are in the backup exactly like active ones: their rows,
+chunks, embeddings, and PDFs, plus their archive state (`archived_at`) and the
+archive audit log, all of which live in the database. Restoring a backup
+therefore restores which documents were archived **at the time of that backup**:
+an older backup brings back as active anything archived since. Re-apply those
+batches with `npm run library:archive` (see `docs/library-archive.md`).
+
 A backup does not include `server/.env`, which holds your OpenAI key and other
 settings. If you would need that file on a new computer, keep a copy of it
 yourself.

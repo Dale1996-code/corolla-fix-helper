@@ -8,6 +8,7 @@ import {
 } from "./chunkEmbeddingService.js";
 import { rerankChunks } from "./chunkRerankService.js";
 import { getDocumentContentGroupKey } from "./documentContentIdentity.js";
+import { ACTIVE_DOCUMENT_SQL } from "./documentArchiveService.js";
 import { diversifyRankedChunks } from "./retrievalDiversity.js";
 
 const RECIPROCAL_RANK_K = 60;
@@ -187,6 +188,7 @@ export function retrieveKeywordChunks(
         documents.system
       FROM document_chunks
       JOIN documents ON documents.id = document_chunks.document_id
+      WHERE ${ACTIVE_DOCUMENT_SQL}
     `)
     .all();
 
@@ -218,6 +220,7 @@ function retrieveKeywordCandidates(terms) {
         documents.system
       FROM document_chunks
       JOIN documents ON documents.id = document_chunks.document_id
+      WHERE ${ACTIVE_DOCUMENT_SQL}
     `)
     .all();
 

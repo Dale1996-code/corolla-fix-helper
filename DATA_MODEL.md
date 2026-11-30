@@ -79,6 +79,7 @@ Important fields:
 - `is_bookmarked`
 - `created_at`
 - `updated_at`
+- `archived_at`, `archived_reason`, `archive_batch` (migration `009`; all `NULL` = active)
 
 Current use:
 
@@ -95,6 +96,12 @@ Current use:
 - Delete documents and clean up related links.
 
 `file_md5` stores the lowercase hex MD5 of the PDF's exact bytes, written by both the web upload and the bulk importer (`utils/fileMd5.js`). The partial unique index `idx_documents_file_md5` (on non-empty values) is what keeps one file from becoming two documents: an upload of bytes already in the library is refused with a `409` that names the existing document, and the importer skips them. Before audit 1B-03 only the importer wrote the column, so web uploads carried `NULL` and could be duplicated freely; migration `007` backfilled them (see below). `NULL` remains legal, and still marks a row whose hash could not be recorded. MD5 is used here as a duplicate key for local repair PDFs, not as a security feature.
+
+**Soft archive (migration `009`).** `archived_at` set means the document is out of the active library: no retrieval path (Ask, the planner, procedure suggestions), keyword search, picker, Documents list default, or dashboard returns it. Nothing else about it changes, so restore is exact. The predicate is `ACTIVE_DOCUMENT_SQL` in `services/documentArchiveService.js`. `file_md5` is kept, so the same bytes can never be uploaded or imported again as a second, active copy.
+
+### `document_archive_log`
+
+The audit log of every archive and restore (migration `009`): `id`, `document_id`, `action` (`archive` / `restore`), `batch`, `reason`, `source` (`cli`, `api`), `chunk_count`, `chunk_digest` (SHA-256 over the document's chunk ids, positions, text, and embeddings; restore re-checks it), `file_md5`, `created_at`. It has **no foreign key**, so the trail outlives a later permanent delete. Its largest `id` is the *library generation*: the embedding cache is keyed on it, which is how an archive made by the CLI reaches a running server.
 
 Favorites (`is_favorite`) and bookmarks (`is_bookmarked`) are two independent saved-document flags. Tags are stored separately in the `tags` and `document_tags` tables.
 

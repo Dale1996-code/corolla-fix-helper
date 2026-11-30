@@ -11,6 +11,7 @@ import {
 } from "./documentTagService.js";
 import { rebuildDocumentChunksFromPages } from "./documentChunkService.js";
 import { clearChunkEmbeddingCache } from "./chunkEmbeddingService.js";
+import { ACTIVE_DOCUMENT_SQL, applyArchiveChange } from "./documentArchiveService.js";
 import { extractPdfData } from "./pdfService.js";
 import { getVehicleId } from "./vehicleService.js";
 import {
@@ -211,6 +212,11 @@ function mapDocumentRow(row, tags = []) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     vehicleLabel: `${row.year} ${row.make} ${row.model} ${row.trim}`,
+    // Soft archive: null for every active document. An archived one is still
+    // readable by id (history, provenance, its PDF) but is never evidence.
+    archivedAt: row.archived_at ?? null,
+    archivedReason: row.archived_reason ?? null,
+    archiveBatch: row.archive_batch ?? null,
   };
 }
 
@@ -239,6 +245,9 @@ function getDocumentBaseQuery() {
       documents.is_bookmarked,
       documents.created_at,
       documents.updated_at,
+      documents.archived_at,
+      documents.archived_reason,
+      documents.archive_batch,
       vehicles.year,
       vehicles.make,
       vehicles.model,
@@ -263,9 +272,19 @@ function buildDocumentListFilter({
   favorite = "",
   bookmarked = "",
   tag = "",
+  archived = "",
 } = {}) {
   const clauses = [];
   const params = [];
+
+  // The active library by default. `archived=only` lists the archived
+  // documents, `archived=all` both; any other value is the default, so a stale
+  // link can never widen the list by accident.
+  if (archived === "only") {
+    clauses.push(`NOT (${ACTIVE_DOCUMENT_SQL})`);
+  } else if (archived !== "all") {
+    clauses.push(ACTIVE_DOCUMENT_SQL);
+  }
 
   const trimmedSystem = typeof system === "string" ? system.trim() : "";
   const trimmedType = typeof documentType === "string" ? documentType.trim() : "";
@@ -624,7 +643,9 @@ export function searchDocuments({
   const trimmedQuery = query.trim();
   const loweredQuery = trimmedQuery.toLowerCase();
   const searchPattern = `%${loweredQuery}%`;
-  const whereClauses = [];
+  // Keyword search and every record picker search the active library only: an
+  // archived document can be read by id but never newly linked or cited.
+  const whereClauses = [ACTIVE_DOCUMENT_SQL];
   // Relevance params bind into the SELECT list, filter params into the WHERE
   // clause. They are kept apart so the COUNT(*) query can bind exactly the
   // filter params and nothing else — that is what keeps the reported total from
@@ -894,27 +915,57 @@ export function getDocumentMetadataRecord(documentId) {
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
 /**
+ * Archive or restore one document from the app (the route). Returns that
+ * document's change row (`archive` / `already_archived` / `restore` /
+ * `not_archived`). The embedding cache needs no explicit clear: it is keyed on
+ * the library generation, which this change moves.
+ *
+ * @param {number} documentId
+ * @param {"archive" | "restore"} action
+ * @param {string} [reason]
+ */
+export function changeDocumentArchiveState(documentId, action, reason = "") {
+  const result = applyArchiveChange(db, {
+    action,
+    documentIds: [documentId],
+    reason,
+    source: "api",
+    withTransaction,
+  });
+
+  return result.rows[0];
+}
+
+/**
  * An upload whose exact bytes are already a document (audit 1B-03). Carries the
  * existing document's id and title so the route can name it in its 409.
  */
 export class DuplicateDocumentError extends Error {
-  /** @param {{ id: number, title: string }} existingDocument */
+  /** @param {{ id: number, title: string, archived_at?: string | null }} existingDocument */
   constructor(existingDocument) {
-    super(`This PDF is already uploaded as "${existingDocument.title}".`);
+    const archived = Boolean(existingDocument.archived_at);
+    // An archived document keeps its file_md5, so the same bytes can never come
+    // back as a second, active copy. Say so, and point at restore instead.
+    super(
+      archived
+        ? `This PDF is already in the library as "${existingDocument.title}", which is archived. Restore that document instead of uploading it again.`
+        : `This PDF is already uploaded as "${existingDocument.title}".`
+    );
     this.name = "DuplicateDocumentError";
-    this.existingDocument = { id: existingDocument.id, title: existingDocument.title };
+    this.existingDocument = { id: existingDocument.id, title: existingDocument.title, archived };
   }
 }
 
 /**
- * The document that already holds these exact bytes, or undefined.
+ * The document that already holds these exact bytes (active or archived), or
+ * undefined.
  *
  * @param {string} fileMd5
- * @returns {{ id: number, title: string } | undefined}
+ * @returns {{ id: number, title: string, archived_at: string | null } | undefined}
  */
 export function findDocumentByFileMd5(fileMd5) {
-  return /** @type {{ id: number, title: string } | undefined} */ (
-    db.prepare("SELECT id, title FROM documents WHERE file_md5 = ? LIMIT 1").get(fileMd5)
+  return /** @type {{ id: number, title: string, archived_at: string | null } | undefined} */ (
+    db.prepare("SELECT id, title, archived_at FROM documents WHERE file_md5 = ? LIMIT 1").get(fileMd5)
   );
 }
 
