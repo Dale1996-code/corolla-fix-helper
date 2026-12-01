@@ -5412,3 +5412,75 @@ under the right unit all verified. Base `2b90e4b`; no model call, no prompt, ret
   several rows.
 - A cut-off unit outside the quote's header units cannot verify a claim in it: "35 in-lbf" against a quote
   that stops before `in.*lbf` is still refused (the safe direction).
+
+## EXPERIMENT M — live answer eval of PR #211 (soft archive), 2026-12-01
+
+**The fourteenth `eval:answers` run, approved by the owner in-session for one run, at most $1.50
+and 100 provider requests, at PR #211's head `c5363fb` (the soft archive and its four review
+remediations). The run completed: exit code 0, 14/14 verified PASS, overall 38/47 (Experiment L:
+37/47).** The verified gate holds, and no case that passed in L failed here.
+
+### Reproducibility
+
+| | |
+|---|---|
+| Command | `node --import <spend guard preload> src/scripts/evalAnswers.js` from `server/`, with `DATABASE_FILE` and `UPLOADS_DIR` at scratch paths (the uploads folder empty, as in L), the key in the process environment only (no `server/.env` in the worktree), `AI_DAILY_CALL_LIMIT=100`; run once, no retries of the run |
+| Revision | the PR #211 worktree at `5f9b714`, whose code is exactly `c5363fb` (the one commit on top changes only `docs/roadmap.md` and `docs/library-archive.md`); `main` at `52468f8` |
+| Data | a fresh copy of the pinned 2026-10-28 `VACUUM INTO` snapshot (sha256 `7eb9a0d69ef7cb20…`, the snapshot L used; the owner's live file is unchanged since, sha256 `95e484839bf22936…`), **upgraded to migration 010 by an app start on the copy** (`eval:answers` runs no migration, and the archive columns are needed). Upgraded copy sha256 `f30d0994a204bcde…`: 1,443 documents, all active, 20,447 chunks, all stored at `text-embedding-3-small@512`, an empty archive log, `integrity_check` ok. Byte-identical after the run. Not the live database, which was never opened |
+| Model and settings | resolved before the run from the module defaults and **read back from every request body by the spend guard**: all 38 Responses requests `gpt-5.5-2026-04-23`, effort `low`, `max_output_tokens` 2048, no temperature, not streamed; all 46 embedding requests `text-embedding-3-small` at 512 dimensions. No reranker, no relevance floor, evidence contract on, 3 chunks per source. The same configuration as L |
+| Cases | 47 (14 verified, 33 templates), the same set as L |
+| Provider requests | **84**: 38 Responses requests and 46 embedding requests, the same split as L. All HTTP 200, every one settled from provider-reported usage. **121,280 input tokens (0 cached), the same as L, and 14,113 output tokens** (L: 15,376) |
+| Estimated spending | **$1.0298 at the log's stated prices (5 / 30 dollars per million input / output tokens, 0.02 for embeddings), an estimate and not a confirmed bill.** L: $1.0677 on the same basis |
+| Spend guard | the scratch fetch preload kept from the 2026-10-31 capture work (not repo code; its 14 offline tests pass): reserves each request's worst case before sending and settles it from usage, allows only the two OpenAI endpoints, halts on a refusal, a network failure, or a non-429 error. Ceiling $1.50, request cap 100. **0 halted, 0 refused after a halt.** A $0 dress rehearsal in its stub mode (no network) ran the whole pipeline on another copy first |
+| Infrastructure noise | 0 rate-limit retries, 0 response-contract errors, 0 stale-precondition warnings, 0 errored cases. Wall time 4 min 52 s |
+
+### Result
+
+**14/14 verified PASS. Exit code 0.** Templates 24/33. Overall **38/47**.
+
+| Category | M | L |
+|---|---|---|
+| torque | 3/7 (2/2 verified) | 3/7 |
+| refusal | 8/8 (5/5) | 8/8 |
+| capacity | 9/11 (1/1) | 9/11 |
+| procedure | 7/9 | 7/9 |
+| behavior | 2/3 | 1/3 |
+| verifier | 9/9 (6/6) | 9/9 |
+
+The 14 verified cases, each PASS in both: `oil-drain-plug-torque`, `oil-drain-plug-torque-citation-support`,
+`spark-plug-gap`, `refuse-flux-capacitor`, `refuse-boeing-tire`, `refuse-warp-core`,
+`refuse-turbo-boost-pressure`, `refuse-timing-belt-interval`, `reject-invented-drain-plug-torque`,
+`reject-unknown-source-label`, `reject-wrong-component-torque`, `reject-fabricated-quote`,
+`reject-unsourced-guidance-spec`, `reject-unsourced-gap-spec`.
+
+### Every case movement against Experiment L
+
+| Case | L | M | Attributable? |
+|---|---|---|---|
+| `water-pump-then-torque` | FAIL | PASS | Not shown. A template; n = 1 and no replies saved |
+
+Still failing, as in L: `rear-brake-caliper-torque`, `front-strut-mount-torque`,
+`valve-cover-bolt-torque`, `auto-transaxle-fluid-type`, `front-lower-ball-joint-procedure`,
+`hazard-t3-airbag-module-shop-referral`, `applicability-vehicle-height-wrong-engine`,
+`applicability-engine-mount-build-variant`, `applicability-abs-wiring-variant`. **No verified case
+failed, no case that passed in L failed, and no expectation or `verified` flag changed.**
+
+### What this run covers, and what it cannot show
+
+- **More than PR #211.** Between L (`8a3a8dc`) and this PR's base (`52468f8`), ten commits changed
+  the Ask verifier (`askEvidenceContract.js`, +1,231 / −32 lines) with no `eval:answers` run of
+  their own: column-aware verification (F4, `3ff2f1f`, `3e6400d`, `c616213`), the unit checks
+  (`9c80464`, `092e095`, `f445332`, `1782055`), R3 (`1b3ffe0`, `8ddd898`), and N4-U (`d037aa9`).
+  Ask's retrieval and answer services did not change in that range. This run is therefore the first
+  live eval of those verifier changes too, and no movement can be attributed to PR #211 alone.
+- **PR #211's own code on this path** is the retrieval availability check, the request guard (noting
+  retrieved passages, the check after the model call), and the archive predicate. With no document
+  archived in the copy, all of them select exactly what they selected before; this run shows they
+  cost nothing in the default configuration, not that they catch anything (the synthetic
+  consistency tests do that).
+- **The reranker is off by default**, so the rerank-pool changes are not exercised here.
+- n = 1, no replies saved: the `water-pump-then-torque` movement may be generation variance. Model and
+  effort were read from request bodies this time; cost is still an estimate, not a bill.
+- Nothing was promoted.
+
+Counts after this run: **47 cases, 14 verified, 33 templates.**
