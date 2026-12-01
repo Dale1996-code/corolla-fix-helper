@@ -3,7 +3,9 @@
 Take documents out of the active library without deleting anything, and put them back exactly. This
 was built for the vehicle-specific cleanup of the document library (other-plant and other-engine
 diagrams, exact duplicates, equipment the car does not have). It is server-side and command-line
-only for now; the Documents-page controls come in a separate change.
+only: a Documents-page interface is deferred indefinitely, until it becomes a practical need (owner
+decision, 2026-12-01; roadmap N10). The archive and restore API endpoints stay, so it can be built
+later without server changes.
 
 ## What archiving does
 
@@ -202,7 +204,7 @@ discards.
 
 ## Not done here, on purpose
 
-- No Documents-page UI. That is the second change.
+- No Documents-page UI: deferred indefinitely (roadmap N10). The command does the cleanup.
 - Backfills keep processing archived chunks:
   - `embed:backfill` re-embeds them after a model change (a few cents), so restore stays instant;
   - `backfill:applicability` tags them.
