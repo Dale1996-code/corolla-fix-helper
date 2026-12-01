@@ -17,18 +17,18 @@
 //   --log [--batch NAME | --operation ID | --document-id N]   print the audit log
 //
 // --dry-run is the default and writes nothing: the database is opened
-// read-only, so not even a migration is applied. --apply is the only thing that
-// writes, in this order:
+// read-only. --apply is the only thing that writes, in this order:
 //
-//   1. the plan is read and checked on a READ-ONLY connection: a malformed plan
-//      CSV, or a plan naming a missing document, is refused here, before the
-//      database is opened for writing, so a refused plan changes no byte (not
-//      even a pending migration);
-//   2. a plan with nothing to change stops here too;
-//   3. the database is initialized the way starting the app does (any pending
-//      migration runs, and the output names it);
-//   4. the change is planned AGAIN and applied in one transaction, so what is
-//      checked is what is written even if the library changed since step 1.
+//   1. the whole request is validated (plan CSVs, ids, batch, operation, and
+//      the reason, including its length) before any database is opened;
+//   2. it is planned on a READ-ONLY connection: a plan naming a missing
+//      document is refused, and a plan with nothing to change stops, here;
+//   3. it is refused, with nothing written, if the database is not upgraded to
+//      the archive schema (migrations 009 and 010). This command NEVER upgrades
+//      a database: starting the app does, as for every other schema change, so
+//      an archive request -- accepted or refused -- cannot change the schema;
+//   4. it is planned AGAIN and applied in one transaction, so what is checked
+//      is what is written even if the library changed since step 2.
 //
 // A document already in the requested state is skipped, so running a plan again
 // is a no-op. Each applied run gets its own operation id, and the Undo it prints
@@ -43,7 +43,13 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { config } from "../config.js";
-import { applyArchiveChange, listArchiveLog, planArchiveChange } from "../services/documentArchiveService.js";
+import {
+  applyArchiveChange,
+  isArchiveSchemaReady,
+  listArchiveLog,
+  planArchiveChange,
+  validateArchiveRequest,
+} from "../services/documentArchiveService.js";
 
 const USAGE =
   "Use one of --archive, --restore, --log; then --dry-run (the default) or --apply; and --plan <csv>, --document-id N, --batch NAME, --operation ID, --reason TEXT.";
@@ -312,14 +318,14 @@ const count = (value) => Number(value).toLocaleString("en-US");
 const plural = (value, noun) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
 
 /**
- * @param {ReturnType<typeof planArchiveChange> & { migrationsApplied?: string[], nothingToChange?: boolean }} result
+ * @param {ReturnType<typeof planArchiveChange> & { nothingToChange?: boolean, notUpgraded?: boolean }} result
  */
 export function formatResult(result) {
   const applied = result.applied;
   const lines = [
     applied
       ? "Library archive: APPLIED."
-      : result.rows.some((row) => row.status === "missing")
+      : result.rows.some((row) => row.status === "missing") || result.notUpgraded
         ? "Library archive: REFUSED: nothing was written."
         : result.nothingToChange
         ? "Library archive: --apply found nothing to change, so nothing was written."
@@ -330,12 +336,15 @@ export function formatResult(result) {
     }`,
   ];
 
-  if (result.migrationsApplied?.length) {
-    lines.push(`Migrations applied first: ${result.migrationsApplied.join(", ")}`);
-  }
-
-  if (result.migrationPending && !applied) {
-    lines.push("Note: migration 009 has not run on this database yet, so every document is active. --apply applies it first.");
+  if (result.notUpgraded) {
+    lines.push(
+      "This database is not upgraded to the archive schema (migrations 009 and 010). This command never upgrades a database:",
+      "start the app once against it to upgrade it (take a backup first: npm run backup), then run this again."
+    );
+  } else if (result.migrationPending && !applied) {
+    lines.push(
+      "Note: this database is not upgraded to the archive schema yet (migrations 009 and 010); --apply will refuse until the app has been started once against it."
+    );
   }
 
   const by = (status) => result.rows.filter((row) => row.status === status);
@@ -368,10 +377,10 @@ export function formatResult(result) {
   const missing = by("missing").map((row) => row.documentId);
   if (missing.length) {
     lines.push(`Missing (no such document): ${missing.join(", ")}`);
-    lines.push("Refused: the plan names a document that does not exist, so nothing was written and no migration was applied.");
+    lines.push("Refused: the plan names a document that does not exist, so nothing was written.");
   }
 
-  if (!applied && !missing.length && changing.length) {
+  if (!applied && !missing.length && !result.notUpgraded && changing.length) {
     lines.push("Run again with --apply to write.");
   }
 
@@ -400,12 +409,6 @@ function formatLog(entries) {
   ].join("\n");
 }
 
-/** Migration names recorded in a database, or [] when it has none yet. */
-function recordedMigrations(database) {
-  const hasTable = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
-  return hasTable ? database.prepare("SELECT name FROM schema_migrations ORDER BY name").all().map((row) => String(row.name)) : [];
-}
-
 /** @param {string[]} argv */
 export async function runCli(argv = process.argv.slice(2)) {
   /** @type {DatabaseSync | undefined} */
@@ -422,8 +425,20 @@ export async function runCli(argv = process.argv.slice(2)) {
       throw new Error(`No database at ${config.databaseFile}. Check DATABASE_FILE.`);
     }
 
-    // Plans are parsed before any database is opened at all.
+    // Plans are parsed, and the whole request validated, before any database
+    // is opened at all.
     const documentIds = [...options.plans.flatMap(readPlanIds), ...options.documentIds];
+    const request = {
+      action: options.mode,
+      documentIds,
+      batch: options.batch,
+      operation: options.operation,
+      reason: options.reason,
+    };
+
+    if (options.mode !== "log") {
+      validateArchiveRequest(request);
+    }
 
     readOnly = new DatabaseSync(config.databaseFile, { readOnly: true });
 
@@ -441,15 +456,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       return;
     }
 
-    const request = {
-      action: options.mode,
-      documentIds,
-      batch: options.batch,
-      operation: options.operation,
-      reason: options.reason,
-    };
-
-    // Step 1 (dry run and --apply alike): plan on the read-only connection.
+    // Step 2 (dry run and --apply alike): plan on the read-only connection.
     const preview = planArchiveChange(readOnly, request);
     const refused = preview.rows.some((row) => row.status === "missing");
     const nothingToDo = !preview.rows.some((row) => row.status === "archive" || row.status === "restore");
@@ -462,30 +469,24 @@ export async function runCli(argv = process.argv.slice(2)) {
       return;
     }
 
-    const migrationsBefore = new Set(recordedMigrations(readOnly));
+    // Step 3: never upgrade. A database that is not on the archive schema is
+    // refused before it is opened for writing.
+    if (!isArchiveSchemaReady(readOnly)) {
+      console.log(formatResult({ ...preview, notUpgraded: true }));
+      process.exitCode = 1;
+      return;
+    }
+
     readOnly.close();
     readOnly = undefined;
 
-    // Steps 3 and 4. Loaded only here: importing the app's database module
-    // opens the file read-write, which a dry run or a refused plan must never do.
+    // Step 4. Loaded only here: importing the app's database module opens the
+    // file read-write, which a dry run or a refused request must never do. It
+    // runs no migration (initializeDatabase is not imported).
     const database = await import("../database.js");
-    const { initializeDatabase } = await import("../initDatabase.js");
     close = database.closeDatabase;
-    initializeDatabase();
-    const migrationsApplied = recordedMigrations(database.db).filter((name) => !migrationsBefore.has(name));
-
-    try {
-      const result = applyArchiveChange(database.db, { ...request, source: "cli", withTransaction: database.withTransaction });
-      console.log(formatResult({ ...result, migrationsApplied }));
-    } catch (error) {
-      // Only reachable if the library changed between the check and the write
-      // (a document deleted meanwhile). The change itself rolled back; say so,
-      // and say which migrations did run.
-      if (migrationsApplied.length) {
-        error.message += ` (Migrations applied before the change was refused: ${migrationsApplied.join(", ")}.)`;
-      }
-      throw error;
-    }
+    const result = applyArchiveChange(database.db, { ...request, source: "cli", withTransaction: database.withTransaction });
+    console.log(formatResult(result));
   } catch (error) {
     console.error(error?.message || String(error));
     process.exitCode = 1;

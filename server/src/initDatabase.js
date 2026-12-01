@@ -4,6 +4,7 @@ import { db } from "./database.js";
 import { config } from "./config.js";
 import { ensureAppSettingsRecord } from "./services/appSettingsService.js";
 import { md5Hex } from "./utils/fileMd5.js";
+import { ARCHIVE_LOG_EVENTS_MIGRATION } from "./services/documentArchiveService.js";
 
 // Filename of the optional demo document, stored under config.uploadsDir.
 const SEED_DOCUMENT_STORED_FILENAME = "sample-maintenance-schedule.pdf";
@@ -656,9 +657,7 @@ function addDocumentChunkApplicabilityScope() {
 // so restore is exact. All three columns are nullable with no default: every
 // existing document reads as active after the upgrade, and nothing else is
 // touched. The log records every archive and restore. It deliberately has no
-// foreign key, so the audit trail outlives a later permanent delete. Every
-// archive or restore run gets its own operation_id, so an Undo can reverse
-// exactly one run even when runs share a batch label. Its
+// foreign key, so the audit trail outlives a later permanent delete. Its
 // largest id doubles as the library generation the embedding cache is keyed on
 // (services/documentArchiveService.js).
 function addDocumentArchive() {
@@ -676,14 +675,63 @@ function addDocumentArchive() {
       chunk_count INTEGER NOT NULL,
       chunk_digest TEXT NOT NULL,
       file_md5 TEXT,
-      operation_id TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
     CREATE INDEX IF NOT EXISTS idx_document_archive_log_document
       ON document_archive_log (document_id, id);
+  `);
+}
 
-    CREATE INDEX IF NOT EXISTS idx_document_archive_log_operation
+// Migration 010: the archive log gains per-run operation ids and records
+// permanent deletes (Codex follow-up review of PR #211).
+//
+//   operation_id -- one per archive / restore / delete run, so an Undo can
+//                   reverse exactly one run even when runs share a batch label.
+//                   Rows written before 010 keep NULL: no id is invented for
+//                   history that never had one.
+//   'delete'     -- deleteDocument appends a delete event in the same
+//                   transaction as the delete, so the library generation (the
+//                   log's largest id) moves on archive, restore, AND delete, and
+//                   an AI request can tell that a source it was shown is gone.
+//
+// Widening the action CHECK means rebuilding the table. Every row is copied
+// with its id; log rows are never deleted, so the AUTOINCREMENT sequence
+// continues from the largest id and no id is reused. An operation_id the table
+// already has (databases from the unmerged revision that briefly added it to
+// 009) is kept.
+function rebuildDocumentArchiveLog() {
+  const columns = db.prepare("PRAGMA table_info(document_archive_log)").all().map((column) => column.name);
+  const operationSource = columns.includes("operation_id") ? "operation_id" : "NULL";
+
+  db.exec(`
+    CREATE TABLE document_archive_log_010 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_id INTEGER NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('archive', 'restore', 'delete')),
+      batch TEXT,
+      reason TEXT,
+      source TEXT NOT NULL,
+      chunk_count INTEGER NOT NULL,
+      chunk_digest TEXT NOT NULL,
+      file_md5 TEXT,
+      operation_id TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    INSERT INTO document_archive_log_010
+      (id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, operation_id, created_at)
+    SELECT id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, ${operationSource}, created_at
+    FROM document_archive_log
+    ORDER BY id;
+
+    DROP TABLE document_archive_log;
+    ALTER TABLE document_archive_log_010 RENAME TO document_archive_log;
+
+    CREATE INDEX idx_document_archive_log_document
+      ON document_archive_log (document_id, id);
+
+    CREATE INDEX idx_document_archive_log_operation
       ON document_archive_log (operation_id);
   `);
 }
@@ -980,6 +1028,7 @@ export function initializeDatabase({ beforeMigration } = {}) {
   runMigration("007_backfill_upload_file_md5", backfillUploadedDocumentMd5, beforeMigration);
   runMigration("008_document_chunk_applicability_scope", addDocumentChunkApplicabilityScope, beforeMigration);
   runMigration("009_document_archive", addDocumentArchive, beforeMigration);
+  runMigration(ARCHIVE_LOG_EVENTS_MIGRATION, rebuildDocumentArchiveLog, beforeMigration);
 
   ensureAppSettingsRecord();
   seedVehicle();

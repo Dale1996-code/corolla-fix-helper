@@ -8,7 +8,7 @@ import {
 } from "./chunkEmbeddingService.js";
 import { rerankChunks } from "./chunkRerankService.js";
 import { getDocumentContentGroupKey } from "./documentContentIdentity.js";
-import { ACTIVE_DOCUMENT_SQL, findArchivedDocumentIds } from "./documentArchiveService.js";
+import { ACTIVE_DOCUMENT_SQL, findUnavailableDocumentIds } from "./documentArchiveService.js";
 import { diversifyRankedChunks } from "./retrievalDiversity.js";
 
 const RECIPROCAL_RANK_K = 60;
@@ -138,6 +138,17 @@ function normalizeKeywordResult(row, terms) {
     totalQueryTerms: terms.length,
     retrievalMode: "keyword",
   };
+}
+
+// Retrieval's hand-off (documentArchiveService.js, "Consistency boundary", 3).
+// Applied as the last read before selection, so nothing retrieval returns was
+// archived or deleted at that read: not during the query-embedding wait, not
+// between the vector-cache read and the keyword read (another process can
+// commit between any two statements), not during a rerank. The freed slots are
+// refilled by the selection step from the remaining candidates.
+function withoutUnavailableDocuments(candidates) {
+  const unavailable = new Set(findUnavailableDocumentIds(db, candidates.map((candidate) => candidate.documentId)));
+  return unavailable.size ? candidates.filter((candidate) => !unavailable.has(Number(candidate.documentId))) : candidates;
 }
 
 function getSafeLimit(limit) {
@@ -273,6 +284,7 @@ async function retrieveHybridChunks(
     rerankCandidateLimit = config.rerankCandidateLimit,
     rerank = rerankChunks,
     maxChunksPerSource = config.retrievalMaxChunksPerSource,
+    loadEmbeddingCache = loadChunkEmbeddingCache,
   } = {}
 ) {
   const terms = tokenizeQuestion(question);
@@ -285,16 +297,16 @@ async function retrieveHybridChunks(
   // embeddings. With none yet, retrieval falls back to keyword-only results
   // instead of returning nothing, and the embedding API is never called.
   let vectorRanked = [];
-  if (loadChunkEmbeddingCache().length) {
+  if (loadEmbeddingCache().length) {
     const queryEmbedding = await createQueryEmbedding(question);
     assertQueryEmbedding(queryEmbedding);
 
-    // Read the cache AFTER the wait, not before: the CLI may have archived or
-    // restored a document while the question was being embedded. The cache is
-    // keyed on the library generation, so this is free when nothing changed.
-    // Everything from here to the rerank wait is synchronous, so the vector and
-    // keyword rankings see the same active set.
-    const cacheRows = loadChunkEmbeddingCache();
+    // Read the cache AFTER the wait, not before, so a document restored while
+    // the question was embedded is searched. The cache is keyed on the library
+    // generation, so this is free when nothing changed. (An archive during the
+    // wait, or between this read and the keyword read, is removed by the
+    // hand-off filter at the end.)
+    const cacheRows = loadEmbeddingCache();
     const queryMagnitude = vectorMagnitude(queryEmbedding);
     vectorRanked = cacheRows
       .map((row) => ({
@@ -373,25 +385,18 @@ async function retrieveHybridChunks(
   // is handled inside rerank() by returning the pool untouched, so this never
   // breaks a working Ask request.
   if (!rerankEnabled) {
-    return selectDiverseResults(fused, { limit: safeLimit, maxChunksPerSource });
+    return selectDiverseResults(withoutUnavailableDocuments(fused), { limit: safeLimit, maxChunksPerSource });
   }
 
   const poolSize = Math.max(safeLimit, getSafeLimit(rerankCandidateLimit));
   const candidatePool = fused.slice(0, poolSize);
   const reordered = await rerank(question, candidatePool);
 
-  // The rerank call is a wait too: drop any document archived during it. The
-  // reranker scored each candidate on its own, so the order of the rest stands,
-  // and diversity below refills the freed slots from the remaining pool. A
-  // document RESTORED during this wait was not in the pool and is not added:
+  // The rerank call is a wait too, so the hand-off filter runs after it. The
+  // reranker scored each candidate on its own, so the order of the rest stands.
+  // A document RESTORED during this wait was not in the pool and is not added:
   // that would need another (paid) rerank.
-  const reranked = Array.isArray(reordered) ? reordered : candidatePool;
-  const archivedDuringRerank = new Set(
-    findArchivedDocumentIds(db, reranked.map((candidate) => candidate.documentId))
-  );
-  const stillActive = reranked.filter(
-    (candidate) => !archivedDuringRerank.has(Number(candidate.documentId))
-  );
+  const stillActive = withoutUnavailableDocuments(Array.isArray(reordered) ? reordered : candidatePool);
 
   // Diversify AFTER reranking: the reranker sees the whole pool and produces the
   // best relevance order it can, and diversity then selects from that order.

@@ -1,6 +1,6 @@
 import { config } from "../../config.js";
-import { db } from "../../database.js";
-import { assertSourcesActive, SOURCES_ARCHIVED_MESSAGE } from "../documentArchiveService.js";
+import { db, withTransaction } from "../../database.js";
+import { createSourceGuard, SOURCES_CHANGED_MESSAGE } from "../documentArchiveService.js";
 import { retrieveRelevantChunks } from "../chunkRetrievalService.js";
 import {
   DEFEAT_REFUSAL_MESSAGE,
@@ -62,7 +62,7 @@ export const PLANNER_FAILURE_MESSAGES = {
   missing_terminal_event: "The AI model's response ended unexpectedly. Please try again.",
   malformed_tool_arguments: "The AI model sent an unreadable tool request. Please try again.",
   defeat_request: DEFEAT_REFUSAL_MESSAGE,
-  sources_archived: SOURCES_ARCHIVED_MESSAGE,
+  sources_changed: SOURCES_CHANGED_MESSAGE,
 };
 
 /**
@@ -199,6 +199,9 @@ export async function runRepairPlannerAgent(request, options = {}) {
     // Injectable so a test can observe what the acknowledgment route would later
     // be re-scoring from, without reaching into module state.
     planRuns = planRunStore,
+    // The run's consistency guard (documentArchiveService.js): its watermark is
+    // read here, before any search runs.
+    sourceGuard = createSourceGuard(db, { withTransaction }),
   } = options;
 
   const brief = typeof request?.brief === "string" ? request.brief.trim() : "";
@@ -308,7 +311,8 @@ export async function runRepairPlannerAgent(request, options = {}) {
       // The model has now been shaped by every source registered so far. If
       // one was archived while it thought, stop here: no finalizer is judged
       // and no further (paid) turn is spent. See documentArchiveService.js.
-      assertSourcesActive(db, sources.list());
+      sourceGuard.note(sources.list());
+      sourceGuard.assertUnchanged();
 
       if (!pendingToolCalls.length) {
         // The model stopped calling tools without submitting a finalizer.
@@ -428,86 +432,89 @@ export async function runRepairPlannerAgent(request, options = {}) {
       );
     }
 
-    // Final check, after the last wait (a tool may have run after the
-    // finalizer). From here to `done` is synchronous: readiness, the plan run,
-    // and the checklist draft are built only from sources still active.
-    assertSourcesActive(db, sources.list());
-
-    // Every artifact the owner sees is rebuilt here from validated data. The
-    // readiness the model saw mid-run had no requirement groups; this is the
-    // authoritative copy, and the only one that reaches the browser.
-    const readiness = checkRepairReadiness({
-      tasks: trusted.tasks,
-      skillLevel: trusted.skillLevel,
-      ackSafety: trusted.safetyAcknowledged,
-      requirements: finalizedPlan.requirements,
-      evidenceStatus: finalizedPlan.evidenceStatus,
-    });
-
-    artifacts.readiness = readiness;
-    artifacts.checklist = buildOwnerChecklist({
-      tasks: trusted.tasks,
-      skillLevel: trusted.skillLevel,
-      ackSafety: trusted.safetyAcknowledged,
-    }).checklist;
-    artifacts.handoffNotes = draftHandoffNotes({
-      tasks: trusted.tasks,
-      vehicle: trusted.vehicle,
-      // Parts copy comes from VERIFIED part requirements, not from whatever the
-      // model typed into draft_handoff_notes.
-      partsNeeded: finalizedPlan.requirements.parts.required.join(", "),
-    });
-    artifacts.citations = finalizedPlan.citations;
-    artifacts.requirements = finalizedPlan.requirements;
-    artifacts.evidence = {
-      verifiedClaims: finalizedPlan.verifiedClaims,
-      gaps: finalizedPlan.gaps,
-    };
-
-    // Only a plan with safety-critical work has anything to acknowledge, so only
-    // that plan gets a run id. A plan without it never shows the control and can
-    // never be blocked by it -- and the store stays small.
-    if (readiness.safetyCritical) {
-      artifacts.planRunId = planRuns.save({
+    // Publication: the final check, readiness, the plan run, the checklist
+    // draft, and the `done` frame all happen inside one write transaction
+    // (sourceGuard.publish), so no process can archive, restore, or delete a
+    // source between the check and the moment the plan is saved and sent.
+    // Everything in it is synchronous; no model is called.
+    sourceGuard.note(sources.list());
+    return sourceGuard.publish(() => {
+      // Every artifact the owner sees is rebuilt here from validated data. The
+      // readiness the model saw mid-run had no requirement groups; this is the
+      // authoritative copy, and the only one that reaches the browser.
+      const readiness = checkRepairReadiness({
         tasks: trusted.tasks,
         skillLevel: trusted.skillLevel,
+        ackSafety: trusted.safetyAcknowledged,
         requirements: finalizedPlan.requirements,
         evidenceStatus: finalizedPlan.evidenceStatus,
       });
-    }
 
-    // EVERY completed run can be saved as a checklist, including `not_found`:
-    // the canonical task list and the safety warnings are real work worth
-    // keeping even when nothing could be grounded, and the draft's notes say so
-    // in as many words. The draft is built and held server-side; the browser
-    // gets a copy to preview and an id to save it by, and sends back only the
-    // id. `checklistDraftId` is separate from `planRunId` on purpose -- a plan
-    // with no safety-critical work has no run record and would otherwise be
-    // unsaveable.
-    artifacts.checklistDraft = buildPlannerChecklistDraft({
-      tasks: trusted.tasks,
-      evidenceStatus: finalizedPlan.evidenceStatus,
-      verifiedClaims: finalizedPlan.verifiedClaims,
-      citations: finalizedPlan.citations,
-      requirements: finalizedPlan.requirements,
+      artifacts.readiness = readiness;
+      artifacts.checklist = buildOwnerChecklist({
+        tasks: trusted.tasks,
+        skillLevel: trusted.skillLevel,
+        ackSafety: trusted.safetyAcknowledged,
+      }).checklist;
+      artifacts.handoffNotes = draftHandoffNotes({
+        tasks: trusted.tasks,
+        vehicle: trusted.vehicle,
+        // Parts copy comes from VERIFIED part requirements, not from whatever the
+        // model typed into draft_handoff_notes.
+        partsNeeded: finalizedPlan.requirements.parts.required.join(", "),
+      });
+      artifacts.citations = finalizedPlan.citations;
+      artifacts.requirements = finalizedPlan.requirements;
+      artifacts.evidence = {
+        verifiedClaims: finalizedPlan.verifiedClaims,
+        gaps: finalizedPlan.gaps,
+      };
+
+      // Only a plan with safety-critical work has anything to acknowledge, so only
+      // that plan gets a run id. A plan without it never shows the control and can
+      // never be blocked by it -- and the store stays small.
+      if (readiness.safetyCritical) {
+        artifacts.planRunId = planRuns.save({
+          tasks: trusted.tasks,
+          skillLevel: trusted.skillLevel,
+          requirements: finalizedPlan.requirements,
+          evidenceStatus: finalizedPlan.evidenceStatus,
+        });
+      }
+
+      // EVERY completed run can be saved as a checklist, including `not_found`:
+      // the canonical task list and the safety warnings are real work worth
+      // keeping even when nothing could be grounded, and the draft's notes say so
+      // in as many words. The draft is built and held server-side; the browser
+      // gets a copy to preview and an id to save it by, and sends back only the
+      // id. `checklistDraftId` is separate from `planRunId` on purpose -- a plan
+      // with no safety-critical work has no run record and would otherwise be
+      // unsaveable.
+      artifacts.checklistDraft = buildPlannerChecklistDraft({
+        tasks: trusted.tasks,
+        evidenceStatus: finalizedPlan.evidenceStatus,
+        verifiedClaims: finalizedPlan.verifiedClaims,
+        citations: finalizedPlan.citations,
+        requirements: finalizedPlan.requirements,
+      });
+      artifacts.checklistDraftId = planRuns.saveChecklistDraft(artifacts.checklistDraft);
+
+      const done = {
+        type: "done",
+        status: "completed",
+        evidenceStatus: finalizedPlan.evidenceStatus,
+        text: finalizedPlan.text,
+        artifacts,
+      };
+
+      emit(done);
+      return {
+        status: "completed",
+        evidenceStatus: finalizedPlan.evidenceStatus,
+        text: finalizedPlan.text,
+        artifacts,
+      };
     });
-    artifacts.checklistDraftId = planRuns.saveChecklistDraft(artifacts.checklistDraft);
-
-    const done = {
-      type: "done",
-      status: "completed",
-      evidenceStatus: finalizedPlan.evidenceStatus,
-      text: finalizedPlan.text,
-      artifacts,
-    };
-
-    emit(done);
-    return {
-      status: "completed",
-      evidenceStatus: finalizedPlan.evidenceStatus,
-      text: finalizedPlan.text,
-      artifacts,
-    };
   } catch (error) {
     // An AbortError means the client disconnected mid-stream (see the route's
     // response "close" handling). There is no client left to receive a frame,
@@ -524,8 +531,8 @@ export async function runRepairPlannerAgent(request, options = {}) {
       return failRun(error.code, error.reason);
     }
 
-    if (error?.code === "sources_archived") {
-      return failRun("planner_sources_changed", "sources_archived");
+    if (error?.code === "sources_changed") {
+      return failRun("planner_sources_changed", "sources_changed");
     }
 
     emit({ type: "error", message: error.message || "The Repair Planner failed." });

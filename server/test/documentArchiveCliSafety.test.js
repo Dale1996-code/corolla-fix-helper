@@ -84,7 +84,7 @@ function legacy007Copy(name) {
   copy.exec("DROP TABLE document_archive_log");
   for (const column of ["archived_at", "archived_reason", "archive_batch"]) copy.exec(`ALTER TABLE documents DROP COLUMN ${column}`);
   for (const column of ["scope_at_start", "scope_version"]) copy.exec(`ALTER TABLE document_chunks DROP COLUMN ${column}`);
-  copy.prepare("DELETE FROM schema_migrations WHERE name IN ('008_document_chunk_applicability_scope', '009_document_archive')").run();
+  copy.prepare("DELETE FROM schema_migrations WHERE name IN ('008_document_chunk_applicability_scope', '009_document_archive') OR name LIKE '010_%'").run();
   copy.close();
   return file;
 }
@@ -163,16 +163,55 @@ test("an --apply plan naming a missing document leaves a migration-007 database 
   assert.equal(sha(legacy), before, "no migration may run for a refused plan");
 });
 
-test("an accepted --apply on a migration-007 database says which migrations it applied first", () => {
-  const legacy = legacy007Copy("legacy-accept");
+// Follow-up review of fc32b95: the archive command never upgrades a database.
+// Upgrades happen where every other schema change happens, at app start-up, so
+// an archive request can no longer change the schema whether it is accepted or
+// refused.
+test("--apply refuses a database not yet upgraded to the archive schema, and writes nothing", () => {
+  const legacy = legacy007Copy("legacy-not-upgraded");
+  const before = sha(legacy);
 
   const result = run(["--archive", "--apply", "--document-id", String(docs.one), "--reason", "test"], legacy);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Migrations applied first: 008_document_chunk_applicability_scope, 009_document_archive/);
-  assert.match(result.stdout, /Archived: 1 document /);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /not upgraded/i);
+  assert.match(result.stdout + result.stderr, /start the app/i);
+  assert.equal(sha(legacy), before, "no migration, no write");
+});
 
-  const again = run(["--archive", "--apply", "--document-id", String(docs.two), "--reason", "test"], legacy);
-  assert.doesNotMatch(again.stdout, /Migrations applied/);
+test("an overlong reason is refused before any write, even on a migration-007 database", () => {
+  const legacy = legacy007Copy("legacy-long-reason");
+  const before = sha(legacy);
+  const longReason = "x".repeat(501);
+
+  for (const args of [
+    ["--archive", "--apply", "--document-id", String(docs.one), "--reason", longReason],
+    ["--archive", "--document-id", String(docs.one), "--reason", longReason],
+  ]) {
+    const result = run(args, legacy);
+    assert.equal(result.status, 1, `${args[1]}: must exit 1`);
+    assert.match(result.stderr, /at most 500 characters/);
+  }
+  assert.equal(sha(legacy), before);
+
+  const current = sha(config.databaseFile);
+  const refused = run(["--archive", "--apply", "--document-id", String(docs.one), "--reason", longReason]);
+  assert.equal(refused.status, 1);
+  assert.equal(sha(config.databaseFile), current, "refused on an upgraded database too, before its transaction");
+  assert.equal(archivedAt(docs.one), null);
+});
+
+test("the preview and --apply share one validation of the whole request", async () => {
+  const { planArchiveChange } = await import("../src/services/documentArchiveService.js");
+  const bad = [
+    [{ action: "archive", documentIds: [docs.one], reason: "x".repeat(501) }, /at most 500 characters/],
+    [{ action: "archive", documentIds: [docs.one], reason: "  " }, /reason/i],
+    [{ action: "archive", documentIds: [docs.one], reason: "ok", batch: "bad batch!" }, /batch/i],
+    [{ action: "restore", operation: "op-not-an-id" }, /operation/i],
+    [{ action: "restore", documentIds: [docs.one], batch: "track1" }, /one of them/i],
+  ];
+  for (const [request, message] of bad) {
+    assert.throws(() => planArchiveChange(db, request), message, JSON.stringify(request).slice(0, 80));
+  }
 });
 
 // --- Finding 6: exact Undo ----------------------------------------------------

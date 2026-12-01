@@ -16,11 +16,13 @@
 //   - The predicate is ONE expression, ACTIVE_DOCUMENT_SQL. Every
 //     evidence-selection query applies it; documentArchiveCoverage.test.js
 //     fails if a new chunk query forgets.
-//   - The library generation is the log's largest id. Each archive or restore
-//     appends a row in the same transaction as the change, so the number moves
-//     exactly when the active set moves -- including when the change was made
+//   - The library generation is the log's largest id. Each archive, restore,
+//     or permanent delete appends a row in the same transaction as the change
+//     (deletes since migration 010), so the number moves exactly when the
+//     library gains or loses a document -- including when the change was made
 //     by another process (the CLI while the app runs). The embedding cache keys
-//     on it, so a running server can never keep serving an archived chunk.
+//     on it, and every AI request checks against it before it publishes
+//     (createSourceGuard, below).
 //
 // This module imports nothing from the app (no database.js, no config.js):
 // every function takes the database handle, so the CLI's dry run can call it on
@@ -42,6 +44,11 @@ export function createOperationId(date = new Date()) {
   return `op-${stamp}-${randomBytes(4).toString("hex")}`;
 }
 const REASON_MAX_LENGTH = 500;
+
+// The migration that gives the log operation ids and delete events. The archive
+// command writes only to a database that has it (isArchiveSchemaReady): it never
+// upgrades a database itself.
+export const ARCHIVE_LOG_EVENTS_MIGRATION = "010_document_archive_log_events";
 
 /**
  * One document's line in an archive plan or result.
@@ -96,8 +103,28 @@ function hasArchiveLog(database) {
 }
 
 /**
- * A number that changes whenever the set of active documents changes. 0 on a
- * database without the archive log.
+ * Whether this database is on the archive schema the archive command writes to
+ * (migrations 009 and 010). A database that is not is upgraded by starting the
+ * app, never by the archive command.
+ *
+ * @param {{ prepare: Function }} database
+ */
+export function isArchiveSchemaReady(database) {
+  const hasMigrations = database
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
+    .get();
+  return Boolean(
+    hasMigrations &&
+      hasArchiveSupport(database) &&
+      database.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(ARCHIVE_LOG_EVENTS_MIGRATION)
+  );
+}
+
+/**
+ * A number that changes whenever the library loses or regains a document:
+ * every archive, restore, and permanent delete appends a log row (migration
+ * 010), so the log's largest id moves -- in any process. 0 on a database
+ * without the archive log.
  */
 export function getLibraryGeneration(database) {
   if (!hasArchiveLog(database)) {
@@ -109,75 +136,192 @@ export function getLibraryGeneration(database) {
 
 // --- Consistency boundary for requests that wait on a model -------------------
 //
-// Retrieval filters on ACTIVE_DOCUMENT_SQL, but Ask, the planner, and procedure
-// suggestions then WAIT (query embedding, rerank, the model itself), and the
-// CLI may archive a document from another process during that wait. The rule:
+// Ask, the planner, and procedure suggestions read evidence, then WAIT on a
+// model, then publish. Another process (the archive command) can commit at any
+// point; synchronous JavaScript does not stop it. The contract:
 //
-//   - Retrieval re-reads the active set after each wait, so what it returns is
-//     the active library as of its last synchronous step (chunkRetrievalService).
-//   - A feature that showed passages to a model checks EVERY document it showed,
-//     cited or not, after the model returns and before it verifies, scores, saves,
-//     or sends anything (assertSourcesActive). One archived source discards the
-//     whole result: dropping only its citation would keep its influence on the
-//     text. The owner is asked to try again; nothing re-calls the model.
+//   1. Every change that takes a document out of the library or puts it back --
+//      archive, restore, permanent delete -- appends a row to
+//      document_archive_log in the same transaction. The log's largest id (the
+//      library generation) therefore moves on every such change, in any process.
+//   2. A request reads that generation (its watermark) BEFORE it reads any
+//      evidence, and notes every document whose passages it retrieved.
+//   3. Retrieval's last step drops candidates whose document is archived or
+//      deleted at that moment (chunkRetrievalService), so what it returns was
+//      active at its last read.
+//   4. The result is published only if no noted document has a log event after
+//      the watermark and none is archived now -- checked INSIDE the write
+//      transaction that hands the result over (SourceGuard.publish), so no
+//      process can commit between the check and the hand-off. Nothing is held
+//      across a model call; the hand-off is synchronous and short.
+//   5. The same check runs after each model wait without the lock, only to stop
+//      early (no further paid planner turn). It is not the guarantee; 4 is.
 //
-// The check reads the database, not a cache, so an archive committed by any
-// process before the check is seen. One committed after it is treated like an
-// archive made after the answer was delivered: archiving never recalls an answer
-// already shown.
+// On a change the whole result is discarded -- dropping a citation would keep
+// the passage's influence on the text -- and the owner is asked to try again.
+// Nothing calls a model again on its own. The rule is conservative: an archive
+// that was restored, or an event before the passage reached the model, still
+// discards.
 
-export const SOURCES_ARCHIVED_MESSAGE =
-  "A document this answer was based on was archived while the answer was being prepared, so the answer was discarded. Please try again.";
+export const SOURCES_CHANGED_MESSAGE =
+  "A document this answer was based on was archived, restored, or deleted while the answer was being prepared, so the answer was discarded. Please try again.";
 
-export class ArchivedSourcesError extends Error {
+export class SourcesChangedError extends Error {
   /** @param {number[]} documentIds */
   constructor(documentIds) {
-    super(SOURCES_ARCHIVED_MESSAGE);
-    this.name = "ArchivedSourcesError";
-    this.code = "sources_archived";
+    super(SOURCES_CHANGED_MESSAGE);
+    this.name = "SourcesChangedError";
+    this.code = "sources_changed";
     this.status = 409;
     this.documentIds = documentIds;
   }
 }
 
+/** @param {Iterable<unknown>} values */
+function positiveIds(values) {
+  return [...new Set([...(values || [])].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+}
+
 /**
- * The given document ids that are archived right now, ascending. Ids with no
- * row are not reported (they were never this library's documents, as in tests
- * that inject passages). A pre-009 database archives nothing.
+ * The given document ids that are no longer in the active library -- archived,
+ * or deleted (no row) -- ascending. For ids that came from database rows, such
+ * as retrieval candidates.
  *
  * @param {{ prepare: Function }} database
  * @param {Iterable<unknown>} documentIds
  * @returns {number[]}
  */
-export function findArchivedDocumentIds(database, documentIds) {
-  const ids = [...new Set([...(documentIds || [])].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+export function findUnavailableDocumentIds(database, documentIds) {
+  const ids = positiveIds(documentIds);
 
-  if (!ids.length || !hasArchiveSupport(database)) {
+  if (!ids.length) {
     return [];
   }
 
-  return database
-    .prepare(`SELECT id FROM documents WHERE archived_at IS NOT NULL AND id IN (${ids.map(() => "?").join(", ")}) ORDER BY id`)
-    .all(...ids)
-    .map((row) => Number(row.id));
+  const active = new Set(
+    database
+      .prepare(
+        `SELECT id FROM documents WHERE id IN (${ids.map(() => "?").join(", ")})${
+          hasArchiveSupport(database) ? " AND archived_at IS NULL" : ""
+        }`
+      )
+      .all(...ids)
+      .map((row) => Number(row.id))
+  );
+
+  return ids.filter((id) => !active.has(id)).sort((left, right) => left - right);
 }
 
 /**
- * Throw ArchivedSourcesError if any passage shown to a model belongs to a
- * document that is archived now.
+ * One request's consistency guard (the contract above). Create it before the
+ * request reads any evidence.
+ *
+ * @param {{ prepare: Function, exec?: Function }} database
+ * @param {{ withTransaction?: <T>(fn: () => T) => T }} [options]
+ *   withTransaction: the app's, for publish(); it takes the write lock.
+ */
+export function createSourceGuard(database, { withTransaction } = {}) {
+  const watermark = getLibraryGeneration(database);
+  const noted = new Set();
+
+  const changedDocumentIds = () => {
+    const ids = [...noted];
+
+    if (!ids.length || !hasArchiveLog(database)) {
+      return [];
+    }
+
+    const marks = ids.map(() => "?").join(", ");
+    const changed = new Set(
+      database
+        .prepare(`SELECT DISTINCT document_id FROM document_archive_log WHERE id > ? AND document_id IN (${marks})`)
+        .all(watermark, ...ids)
+        .map((row) => Number(row.document_id))
+    );
+
+    // Archived now, whenever it happened: a stale source cannot slip through
+    // even if it was archived before the watermark.
+    for (const row of database.prepare(`SELECT id FROM documents WHERE archived_at IS NOT NULL AND id IN (${marks})`).all(...ids)) {
+      changed.add(Number(row.id));
+    }
+
+    return [...changed].sort((left, right) => left - right);
+  };
+
+  const assertUnchanged = () => {
+    const changed = changedDocumentIds();
+
+    if (changed.length) {
+      throw new SourcesChangedError(changed);
+    }
+  };
+
+  return {
+    watermark,
+    /**
+     * Note the documents of passages the request retrieved (and may show,
+     * cite, or hand to a model).
+     *
+     * @param {Array<{ documentId?: unknown } | null | undefined>} passages
+     */
+    note(passages) {
+      for (const id of positiveIds((Array.isArray(passages) ? passages : []).map((passage) => passage?.documentId))) {
+        noted.add(id);
+      }
+    },
+    changedDocumentIds,
+    assertUnchanged,
+    /**
+     * Check, then hand the result over, inside one write transaction: no other
+     * process can commit between the two. `handOff` must be synchronous and
+     * must not call a model.
+     *
+     * @template T
+     * @param {() => T} handOff
+     * @returns {T}
+     */
+    publish(handOff) {
+      if (typeof withTransaction !== "function") {
+        throw new TypeError("createSourceGuard needs withTransaction to publish.");
+      }
+
+      return withTransaction(() => {
+        assertUnchanged();
+        return handOff();
+      });
+    },
+  };
+}
+
+/**
+ * Record a permanent delete in the log. Call it inside the delete's own
+ * transaction, before the row is deleted, so the generation moves with it.
  *
  * @param {{ prepare: Function }} database
- * @param {Array<{ documentId?: unknown } | null | undefined>} passages
+ * @param {number} documentId
+ * @param {{ source?: string, now?: () => Date, newOperationId?: (date: Date) => string }} [options]
  */
-export function assertSourcesActive(database, passages) {
-  const archived = findArchivedDocumentIds(
-    database,
-    (Array.isArray(passages) ? passages : []).map((passage) => passage?.documentId)
+export function logDocumentDeletion(database, documentId, { source = "api", now = () => new Date(), newOperationId = createOperationId } = {}) {
+  if (!isArchiveSchemaReady(database)) {
+    return;
+  }
+
+  const document = /** @type {any} */ (
+    database.prepare("SELECT file_md5, archive_batch FROM documents WHERE id = ?").get(documentId)
   );
 
-  if (archived.length) {
-    throw new ArchivedSourcesError(archived);
+  if (!document) {
+    return;
   }
+
+  const { count, digest } = digestDocumentChunks(database, documentId);
+  const changedAt = now();
+  database
+    .prepare(
+      `INSERT INTO document_archive_log (document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, operation_id, created_at)
+       VALUES (?, 'delete', ?, NULL, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(documentId, document.archive_batch || null, source, count, digest, document.file_md5 || null, newOperationId(changedAt), changedAt.toISOString());
 }
 
 // The chunk columns that ARE the evidence: identity, position, text, and the
@@ -267,6 +411,55 @@ function validateBatch(batch) {
 }
 
 /**
+ * Validate a whole archive or restore request without touching a database, and
+ * return it normalized. planArchiveChange (the preview) and applyArchiveChange
+ * both run it, so a request the preview accepts is one apply will accept, up to
+ * the state of the library itself (a document deleted in between).
+ *
+ * @param {{ action?: unknown, documentIds?: unknown, batch?: unknown, operation?: unknown, reason?: unknown }} request
+ */
+export function validateArchiveRequest({ action, documentIds, batch = null, operation = null, reason = null } = {}) {
+  if (typeof action !== "string" || !ARCHIVE_ACTIONS.includes(action)) {
+    throw new TypeError(`Unknown action ${JSON.stringify(action)}. Use "archive" or "restore".`);
+  }
+
+  const safeBatch = validateBatch(batch);
+  const safeOperation = validateOperation(operation);
+  const ids = normalizeIds(documentIds);
+  const trimmedReason = typeof reason === "string" ? reason.trim() : "";
+
+  if (reason !== null && reason !== undefined && typeof reason !== "string") {
+    throw new TypeError("A reason is text.");
+  }
+
+  if (trimmedReason.length > REASON_MAX_LENGTH) {
+    throw new TypeError(`A reason is at most ${REASON_MAX_LENGTH} characters.`);
+  }
+
+  if (action === "archive") {
+    if (safeOperation) {
+      throw new TypeError("An operation id selects documents to RESTORE; archive takes document ids.");
+    }
+    if (!ids.length) {
+      throw new TypeError("Archive needs document ids (a batch name only labels them).");
+    }
+    if (!trimmedReason) {
+      throw new TypeError("Archiving needs a reason (it is kept in the audit log).");
+    }
+  } else {
+    const selectors = [ids.length > 0, Boolean(safeOperation), Boolean(safeBatch)].filter(Boolean).length;
+    if (selectors > 1) {
+      throw new TypeError("Restore takes document ids, an operation, or a batch: one of them, not several.");
+    }
+    if (!selectors) {
+      throw new TypeError("Restore needs document ids, an operation, or a batch.");
+    }
+  }
+
+  return { action, ids, batch: safeBatch, operation: safeOperation, reason: trimmedReason || null };
+}
+
+/**
  * What an archive or restore WOULD do. Writes nothing. Each row's status is
  * `archive` / `already_archived` / `restore` / `not_archived` / `missing`.
  *
@@ -285,25 +478,13 @@ export function planArchiveChange(
   database,
   { action, documentIds, batch = null, operation = null, reason = null } = /** @type {any} */ ({})
 ) {
-  if (!ARCHIVE_ACTIONS.includes(action)) {
-    throw new TypeError(`Unknown action ${JSON.stringify(action)}. Use "archive" or "restore".`);
-  }
-
-  const safeBatch = validateBatch(batch);
-  const safeOperation = validateOperation(operation);
-  let ids = normalizeIds(documentIds);
+  const request = validateArchiveRequest({ action, documentIds, batch, operation, reason });
+  const { batch: safeBatch, operation: safeOperation } = request;
+  let ids = request.ids;
   const supported = hasArchiveSupport(database);
 
-  if (safeOperation && action !== "restore") {
-    throw new TypeError("An operation id selects documents to RESTORE; archive takes document ids.");
-  }
-
-  if (action === "restore" && [ids.length > 0, Boolean(safeOperation), Boolean(safeBatch)].filter(Boolean).length > 1) {
-    throw new TypeError("Restore takes document ids, an operation, or a batch: one of them, not several.");
-  }
-
   if (action === "restore" && safeOperation) {
-    ids = supported
+    ids = isArchiveSchemaReady(database)
       ? database
           .prepare(
             `SELECT log.document_id AS id
@@ -324,12 +505,6 @@ export function planArchiveChange(
           .all(safeBatch)
           .map((row) => Number(row.id))
       : [];
-  } else if (!ids.length) {
-    throw new TypeError(
-      action === "archive"
-        ? "Archive needs document ids (a batch name only labels them)."
-        : "Restore needs document ids, an operation, or a batch."
-    );
   }
 
   const select = database.prepare(
@@ -369,9 +544,9 @@ export function planArchiveChange(
     batch: safeBatch,
     operation: safeOperation,
     operationId: /** @type {string | null} */ (null),
-    reason: typeof reason === "string" && reason.trim() ? reason.trim() : null,
+    reason: request.reason,
     applied: false,
-    migrationPending: !supported,
+    migrationPending: !isArchiveSchemaReady(database),
     rows,
     counts,
   };
@@ -410,15 +585,7 @@ export function applyArchiveChange(
     newOperationId = createOperationId,
   }
 ) {
-  const trimmedReason = typeof reason === "string" ? reason.trim() : "";
-
-  if (action === "archive" && !trimmedReason) {
-    throw new TypeError("Archiving needs a reason (it is kept in the audit log).");
-  }
-
-  if (trimmedReason.length > REASON_MAX_LENGTH) {
-    throw new TypeError(`A reason is at most ${REASON_MAX_LENGTH} characters.`);
-  }
+  const trimmedReason = validateArchiveRequest({ action, documentIds, batch, operation, reason }).reason || "";
 
   if (typeof source !== "string" || !source.trim()) {
     throw new TypeError("An archive change needs a source (cli, api, ...).");
@@ -428,8 +595,10 @@ export function applyArchiveChange(
     throw new TypeError("applyArchiveChange needs withTransaction.");
   }
 
-  if (!hasArchiveSupport(database)) {
-    throw new Error("This database has no archive columns yet (migration 009). Initialize it first.");
+  if (!isArchiveSchemaReady(database)) {
+    throw new Error(
+      "This database is not upgraded to the archive schema (migrations 009 and 010). Start the app once to upgrade it (take a backup first)."
+    );
   }
 
   return withTransaction(() => {

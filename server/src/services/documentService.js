@@ -11,7 +11,7 @@ import {
 } from "./documentTagService.js";
 import { rebuildDocumentChunksFromPages } from "./documentChunkService.js";
 import { clearChunkEmbeddingCache } from "./chunkEmbeddingService.js";
-import { ACTIVE_DOCUMENT_SQL, applyArchiveChange } from "./documentArchiveService.js";
+import { ACTIVE_DOCUMENT_SQL, applyArchiveChange, logDocumentDeletion } from "./documentArchiveService.js";
 import { extractPdfData } from "./pdfService.js";
 import { getVehicleId } from "./vehicleService.js";
 import {
@@ -160,6 +160,10 @@ export async function deleteDocument(document) {
       WHERE related_entity_type = 'document' AND related_entity_id = ?
     `).run(documentId);
 
+    // A delete is a library event, like archive and restore: it moves the
+    // library generation in the same transaction, so a request that was shown
+    // this document can tell it is gone (documentArchiveService.js).
+    logDocumentDeletion(db, documentId);
     db.prepare("DELETE FROM documents WHERE id = ?").run(documentId);
     pruneOrphanTags();
 

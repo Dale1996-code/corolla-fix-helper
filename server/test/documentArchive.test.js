@@ -25,7 +25,7 @@ const { initializeDatabase } = await import("../src/initDatabase.js");
 const { float32ArrayToBuffer, loadChunkEmbeddingCache } = await import("../src/services/chunkEmbeddingService.js");
 const { retrieveRelevantChunks, retrieveKeywordChunks } = await import("../src/services/chunkRetrievalService.js");
 const { rebuildDocumentChunksFromPages } = await import("../src/services/documentChunkService.js");
-const { getDocument, listDocuments, countDocuments, searchDocuments } = await import("../src/services/documentService.js");
+const { getDocument, listDocuments, countDocuments, searchDocuments, deleteDocument } = await import("../src/services/documentService.js");
 const { askQuestionUsingDocuments } = await import("../src/services/aiAnswerService.js");
 const { searchRepairDocs } = await import("../src/services/agent/repairTools.js");
 const archive = await import("../src/services/documentArchiveService.js");
@@ -254,7 +254,7 @@ test("historical access: the archived document is still readable by id, with its
 test("dry run plans without writing, and reports already-archived and missing ids", () => {
   const id = seedDocument("dryrun");
   const logBefore = archive.listArchiveLog(db).length;
-  const plan = archive.planArchiveChange(db, { action: "archive", documentIds: [id, 999999] });
+  const plan = archive.planArchiveChange(db, { action: "archive", documentIds: [id, 999999], reason: "preview" });
 
   assert.equal(plan.applied, false);
   assert.deepEqual(plan.rows.map((row) => row.status), ["archive", "missing"]);
@@ -336,10 +336,10 @@ test("archive requires a reason, and refuses an unknown action or a bad batch na
   assert.throws(() => archive.planArchiveChange(db, { action: "restore" }), /document ids, an operation, or a batch/i);
 });
 
-test("the library generation moves on every archive or restore and on nothing else", () => {
+test("the library generation moves on every archive, restore, or delete and on nothing else", async () => {
   const id = seedDocument("generation");
   const start = archive.getLibraryGeneration(db);
-  archive.planArchiveChange(db, { action: "archive", documentIds: [id] });
+  archive.planArchiveChange(db, { action: "archive", documentIds: [id], reason: "preview" });
   assert.equal(archive.getLibraryGeneration(db), start, "a dry run is not a change");
   archiveOne(id);
   const afterArchive = archive.getLibraryGeneration(db);
@@ -347,5 +347,13 @@ test("the library generation moves on every archive or restore and on nothing el
   archiveOne(id);
   assert.equal(archive.getLibraryGeneration(db), afterArchive, "a no-op is not a change");
   restoreOne(id);
-  assert.ok(archive.getLibraryGeneration(db) > afterArchive);
+  const afterRestore = archive.getLibraryGeneration(db);
+  assert.ok(afterRestore > afterArchive);
+  // A permanent delete is a library event too (migration 010).
+  await deleteDocument(db.prepare("SELECT * FROM documents WHERE id = ?").get(id));
+  assert.ok(archive.getLibraryGeneration(db) > afterRestore);
+  const last = db.prepare("SELECT action, document_id, operation_id FROM document_archive_log ORDER BY id DESC LIMIT 1").get();
+  assert.equal(last.action, "delete");
+  assert.equal(last.document_id, id);
+  assert.match(last.operation_id, /^op-/);
 });

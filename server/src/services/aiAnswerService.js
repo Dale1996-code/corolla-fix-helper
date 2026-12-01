@@ -11,8 +11,8 @@ import {
   isSafetySystemDefeatRequest,
 } from "./defeatRequestClassifier.js";
 import { isDocumentFileAvailable } from "./documentService.js";
-import { db } from "../database.js";
-import { assertSourcesActive } from "./documentArchiveService.js";
+import { db, withTransaction } from "../database.js";
+import { createSourceGuard } from "./documentArchiveService.js";
 import {
   createRedactedOpenAiHttpError,
   parseCompleteOpenAiOutputText,
@@ -663,6 +663,10 @@ export async function askQuestionUsingDocuments(
     isSourceAvailable = isDocumentFileAvailable,
     retrieveChunks = retrieveRelevantChunks,
     rewriteQuestion = rewriteQuestionFromOpenAi,
+    // The request's consistency guard (documentArchiveService.js). The route
+    // passes its own, so it can publish under it; a direct caller gets one
+    // created here, before any evidence is read.
+    sourceGuard = createSourceGuard(db, { withTransaction }),
   } = {}
 ) {
   // One lookup per document per request; injectable so tests and evals can
@@ -824,6 +828,8 @@ export async function askQuestionUsingDocuments(
   retrievedChunks = (Array.isArray(rawChunks) ? rawChunks : []).filter(
     (chunk) => isCitableChunk(chunk)
   );
+  // Every retrieved passage may reach the model, a citation, or retrievedContext.
+  sourceGuard.note(retrievedChunks);
   retrievalMs = performance.now() - retrievalStart;
 
   // Relevance floor. Shadow by default: it reports what it WOULD drop without
@@ -902,10 +908,10 @@ export async function askQuestionUsingDocuments(
     });
     answerMs = performance.now() - evidenceStart;
 
-    // Every passage the model was shown, cited or not, must still be in the
-    // active library: an archive during the model call discards the answer
-    // (documentArchiveService.js, "Consistency boundary").
-    assertSourcesActive(db, chunks);
+    // Stop here if a retrieved source changed during the model call: there is
+    // no point verifying an answer that cannot be published. The guarantee is
+    // the route's publish(); this only stops early.
+    sourceGuard.assertUnchanged();
 
     // Server-side verification: every quote must really be in the chunk it
     // names, and every unit-bearing number must be present in that quote.
@@ -961,7 +967,7 @@ export async function askQuestionUsingDocuments(
     image,
   });
   answerMs = performance.now() - answerStart;
-  assertSourcesActive(db, chunks);
+  sourceGuard.assertUnchanged();
 
   if (!answerText || isNotFoundAnswer(answerText)) {
     return finalize({

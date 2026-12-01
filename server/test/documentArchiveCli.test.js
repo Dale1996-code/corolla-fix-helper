@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
 // `npm run library:archive` as the owner runs it: a child process against a
@@ -75,6 +75,17 @@ function run(args, databaseFile = config.databaseFile) {
   });
 }
 const sha = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+/** Start the app against a database in another process: the only thing that upgrades it. */
+function startApp(databaseFile) {
+  const initModule = JSON.stringify(pathToFileURL(path.join(serverRoot, "src", "initDatabase.js")).href);
+  const databaseModule = JSON.stringify(pathToFileURL(path.join(serverRoot, "src", "database.js")).href);
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", `const m = await import(${initModule}); m.initializeDatabase(); (await import(${databaseModule})).closeDatabase();`],
+    { cwd: serverRoot, encoding: "utf8", env: { ...process.env, DATABASE_FILE: databaseFile, OPENAI_API_KEY: "" } }
+  );
+  assert.equal(result.status, 0, result.stderr);
+}
 const archivedAt = (id) => db.prepare("SELECT archived_at FROM documents WHERE id = ?").get(id).archived_at;
 const retrievedIds = async (index) =>
   new Set(
@@ -89,7 +100,7 @@ test("the dry run (the default) writes nothing, even to a database that predates
   const copy = new DatabaseSync(legacy);
   copy.exec("DROP TABLE document_archive_log");
   for (const column of ["archived_at", "archived_reason", "archive_batch"]) copy.exec(`ALTER TABLE documents DROP COLUMN ${column}`);
-  copy.prepare("DELETE FROM schema_migrations WHERE name = '009_document_archive'").run();
+  copy.prepare("DELETE FROM schema_migrations WHERE name = '009_document_archive' OR name LIKE '010_%'").run();
   copy.close();
   const before = sha(legacy);
 
@@ -97,7 +108,7 @@ test("the dry run (the default) writes nothing, even to a database that predates
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /DRY RUN/);
   assert.match(result.stdout, /Would archive: 2 documents/);
-  assert.match(result.stdout, /migration 009/i);
+  assert.match(result.stdout, /not upgraded to the archive schema yet \(migrations 009 and 010\)/);
   assert.equal(sha(legacy), before, "a dry run must not migrate or write");
 });
 
@@ -137,7 +148,7 @@ test("a plan naming a missing document fails whole and writes nothing", () => {
   assert.equal(result.status, 1);
   assert.match(result.stdout, /^Library archive: REFUSED: nothing was written\.$/m);
   assert.match(result.stdout, /^Missing \(no such document\): 987654$/m);
-  assert.match(result.stdout, /nothing was written and no migration was applied/);
+  assert.match(result.stdout, /^Refused: the plan names a document that does not exist, so nothing was written\.$/m);
   assert.equal(archivedAt(gamma), null);
 });
 
@@ -207,7 +218,7 @@ test("upgrading a pre-009 database keeps every chunk and embedding and leaves ev
   const copy = new DatabaseSync(legacy);
   copy.exec("DROP TABLE document_archive_log");
   for (const column of ["archived_at", "archived_reason", "archive_batch"]) copy.exec(`ALTER TABLE documents DROP COLUMN ${column}`);
-  copy.prepare("DELETE FROM schema_migrations WHERE name = '009_document_archive'").run();
+  copy.prepare("DELETE FROM schema_migrations WHERE name = '009_document_archive' OR name LIKE '010_%'").run();
   const chunksBefore = copy.prepare("SELECT id, chunk_text, embedding, embedding_version FROM document_chunks ORDER BY id").all();
   copy.close();
 
@@ -218,11 +229,17 @@ test("upgrading a pre-009 database keeps every chunk and embedding and leaves ev
   assert.match(noop.stdout, /found nothing to change/);
   assert.ok(fs.readFileSync(legacy).equals(before));
 
-  // A real change initializes the database the way starting the app does,
-  // and its Undo puts every document back to active.
+  // The command never upgrades: it refuses, writing nothing. Starting the app
+  // upgrades; then the change and its Undo put every document back to active.
+  const refused = run(["--archive", "--apply", "--document-id", String(gamma), "--reason", "upgrade check"], legacy);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /start the app once against it/);
+  assert.ok(fs.readFileSync(legacy).equals(before));
+
+  startApp(legacy);
   const result = run(["--archive", "--apply", "--document-id", String(gamma), "--reason", "upgrade check"], legacy);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Migrations applied first: 009_document_archive/);
+  assert.match(result.stdout, /APPLIED/);
   const undo = run(result.stdout.match(/^Undo: npm run library:archive -- (.+)$/m)[1].trim().split(/\s+/), legacy);
   assert.equal(undo.status, 0, undo.stderr);
 

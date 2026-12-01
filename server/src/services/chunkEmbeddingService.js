@@ -90,9 +90,10 @@ export function clearChunkEmbeddingCache() {
 }
 
 export function loadChunkEmbeddingCache() {
-  // The library generation moves on every archive or restore, including one
-  // made by another process (the CLI while the app runs), so a warm cache can
-  // never keep serving an archived document's chunks.
+  // The library generation moves on every archive, restore, and permanent
+  // delete, including one made by another process (the CLI while the app
+  // runs), so a warm cache can never keep serving an archived or deleted
+  // document's chunks.
   const cacheKey = `${config.openAiEmbeddingVersion}:${embeddingByteLength()}:g${getLibraryGeneration(db)}`;
 
   if (chunkEmbeddingCache?.cacheKey === cacheKey) {

@@ -39,7 +39,7 @@ const { rebuildDocumentChunksFromPages } = await import("../src/services/documen
 const { askQuestionUsingDocuments } = await import("../src/services/aiAnswerService.js");
 const { runRepairPlannerAgent } = await import("../src/services/agent/repairPlannerAgent.js");
 const { suggestProceduresForSymptom } = await import("../src/services/procedureSuggestionService.js");
-const { SOURCES_ARCHIVED_MESSAGE } = await import("../src/services/documentArchiveService.js");
+const { SOURCES_CHANGED_MESSAGE } = await import("../src/services/documentArchiveService.js");
 
 createApp(); // runs the migrations and seeds the vehicle
 
@@ -186,11 +186,11 @@ function evidenceReply(chunks, sourceIds) {
   };
 }
 
-async function rejectsAsArchived(promise) {
+async function rejectsAsChanged(promise) {
   await assert.rejects(promise, (error) => {
-    assert.equal(error.code, "sources_archived");
+    assert.equal(error.code, "sources_changed");
     assert.equal(error.status, 409);
-    assert.equal(error.message, SOURCES_ARCHIVED_MESSAGE);
+    assert.equal(error.message, SOURCES_CHANGED_MESSAGE);
     return true;
   });
 }
@@ -199,7 +199,7 @@ test("Ask (evidence contract): a source archived while the model answers discard
   const { target, targetVector } = seedPair();
   let calls = 0;
 
-  await rejectsAsArchived(
+  await rejectsAsChanged(
     askQuestionUsingDocuments(QUESTION, {
       retrieveChunks: retrieveFor(targetVector),
       isSourceAvailable: () => true,
@@ -217,7 +217,7 @@ test("Ask (evidence contract): a source archived while the model answers discard
 test("Ask (evidence contract): an archived source the answer does NOT cite still discards it", async () => {
   const { target, targetVector } = seedPair();
 
-  await rejectsAsArchived(
+  await rejectsAsChanged(
     askQuestionUsingDocuments(QUESTION, {
       retrieveChunks: retrieveFor(targetVector),
       isSourceAvailable: () => true,
@@ -235,7 +235,7 @@ test("Ask (evidence contract): an archived source the answer does NOT cite still
 test("Ask (legacy prose path): a source archived while the model writes discards the answer", async () => {
   const { target, targetVector } = seedPair();
 
-  await rejectsAsArchived(
+  await rejectsAsChanged(
     askQuestionUsingDocuments(QUESTION, {
       evidenceContract: false,
       retrieveChunks: retrieveFor(targetVector),
@@ -285,7 +285,7 @@ test("POST /api/ask turns a mid-answer archive into a 409 with the retry message
 
   const response = await request(app).post("/api/ask").send({ question: QUESTION });
   assert.equal(response.status, 409);
-  assert.equal(response.body.error, SOURCES_ARCHIVED_MESSAGE);
+  assert.equal(response.body.error, SOURCES_CHANGED_MESSAGE);
   assert.equal(response.body.citations, undefined, "nothing from the discarded answer is sent");
 });
 
@@ -361,12 +361,12 @@ test("Repair Planner: a source archived between turns fails the run before readi
   });
 
   assert.equal(result.status, "error");
-  assert.equal(result.reason, "sources_archived");
+  assert.equal(result.reason, "sources_changed");
   assert.equal(planRuns.saved.drafts, 0, "no checklist draft from a run whose evidence was archived");
   assert.equal(planRuns.saved.runs, 0);
   assert.ok(!events.some((event) => event.type === "done"), "no done frame");
   const error = events.find((event) => event.type === "error");
-  assert.equal(error.message, SOURCES_ARCHIVED_MESSAGE);
+  assert.equal(error.message, SOURCES_CHANGED_MESSAGE);
 });
 
 // --- Finding 2: procedure suggestions -----------------------------------------
@@ -384,7 +384,7 @@ test("procedure suggestions: a source archived while the model ranks (then fails
         throw new Error("model failed");
       },
     }),
-    (error) => error.code === "sources_archived"
+    (error) => error.code === "sources_changed"
   );
 });
 
@@ -398,7 +398,7 @@ test("procedure suggestions: a source archived while the model ranks discards th
         return JSON.stringify({ suggestions: [{ procedureId: 1, reason: "fits", sourceIds: ["S1"] }] });
       },
     }),
-    (error) => error.code === "sources_archived"
+    (error) => error.code === "sources_changed"
   );
 });
 
@@ -428,7 +428,7 @@ test("Repair Planner: an archive during a turn stops the run there, with no furt
       planRuns: recordingPlanRuns(),
     }
   );
-  assert.equal(result.reason, "sources_archived");
+  assert.equal(result.reason, "sources_changed");
   assert.equal(turns, 2, "no paid turn after the archive was seen");
 });
 
@@ -458,7 +458,7 @@ test("Repair Planner: an archive during a tool that runs after the finalizer is 
       planRuns,
     }
   );
-  assert.equal(result.reason, "sources_archived");
+  assert.equal(result.reason, "sources_changed");
   assert.equal(planRuns.saved.drafts, 0);
 });
 
@@ -490,6 +490,211 @@ test("GET /api/symptoms/:id/suggested-procedures turns a mid-ranking archive int
 
   const response = await request(app).get(`/api/symptoms/${symptomId}/suggested-procedures`);
   assert.equal(response.status, 409);
-  assert.equal(response.body.error, SOURCES_ARCHIVED_MESSAGE);
+  assert.equal(response.body.error, SOURCES_CHANGED_MESSAGE);
   assert.equal(response.body.suggestions, undefined);
+});
+
+// --- Follow-up review of fc32b95 ------------------------------------------------
+//
+// The contract (docs/library-archive.md, "Requests in progress"):
+//   - retrieval drops, at its final step, any candidate whose document is
+//     archived or deleted at that moment;
+//   - an AI request reads a watermark (the library generation) before it reads
+//     any evidence; archive, restore, and delete are all events in the log;
+//   - the result is published only if none of the documents it retrieved has an
+//     event after the watermark (or is archived now), checked INSIDE the write
+//     transaction that hands the result over, so no process can commit between
+//     the check and the hand-off.
+
+const { DatabaseSync } = await import("node:sqlite");
+const { withTransaction } = await import("../src/database.js");
+const { loadChunkEmbeddingCache } = await import("../src/services/chunkEmbeddingService.js");
+const { deleteDocument } = await import("../src/services/documentService.js");
+const archiveService = await import("../src/services/documentArchiveService.js");
+
+/** True when another connection cannot start a write right now (the lock is held). */
+function writeLockIsHeld() {
+  const otherConnection = new DatabaseSync(process.env.DATABASE_FILE);
+  try {
+    otherConnection.exec("PRAGMA busy_timeout = 0");
+    otherConnection.exec("BEGIN IMMEDIATE");
+    otherConnection.exec("ROLLBACK");
+    return false;
+  } catch (error) {
+    return /locked|busy/i.test(String(error.message));
+  } finally {
+    otherConnection.close();
+  }
+}
+
+test("a document archived between the vector-cache read and the keyword read is not returned", async () => {
+  const { target, other, targetVector } = seedPair();
+  let cacheReads = 0;
+  const chunks = await retrieveRelevantChunks(QUESTION, {
+    createQueryEmbedding: async () => targetVector,
+    loadEmbeddingCache: () => {
+      const rows = loadChunkEmbeddingCache();
+      cacheReads += 1;
+      // The read that feeds ranking is the one after the embedding wait.
+      if (cacheReads === 2) fromAnotherProcess("archive", target);
+      return rows;
+    },
+    limit: 50,
+    maxChunksPerSource: 0,
+  });
+
+  assert.equal(cacheReads, 2, "the archive happened between the two ranking reads");
+  assert.ok(!ids(chunks).has(target), "the vector candidate of an archived document survived fusion");
+  assert.ok(ids(chunks).has(other));
+});
+
+test("Ask: a source archived AND restored while the model answers still discards the answer", async () => {
+  const { target, targetVector } = seedPair();
+  await rejectsAsChanged(
+    askQuestionUsingDocuments(QUESTION, {
+      retrieveChunks: retrieveFor(targetVector),
+      isSourceAvailable: () => true,
+      generateEvidenceAnswer: async ({ chunks }) => {
+        fromAnotherProcess("archive", target);
+        fromAnotherProcess("restore", target);
+        return evidenceReply(chunks, ["S1"]);
+      },
+    })
+  );
+});
+
+test("Ask: a source permanently deleted while the model answers discards the answer, and the delete is logged", async () => {
+  const { target, targetVector } = seedPair();
+  await rejectsAsChanged(
+    askQuestionUsingDocuments(QUESTION, {
+      retrieveChunks: retrieveFor(targetVector),
+      isSourceAvailable: () => true,
+      generateEvidenceAnswer: async ({ chunks }) => {
+        await deleteDocument(db.prepare("SELECT * FROM documents WHERE id = ?").get(target));
+        return evidenceReply(chunks, ["S1"]);
+      },
+    })
+  );
+  const events = db.prepare("SELECT action FROM document_archive_log WHERE document_id = ? ORDER BY id").all(target);
+  assert.deepEqual(events.map((event) => event.action), ["delete"]);
+});
+
+test("POST /api/ask: an archive committed after the service's last check, before publication, is a 409", async () => {
+  const { target, targetVector } = seedPair();
+  const app = createApp({
+    askQuestion: async (question, options) => {
+      const result = await askQuestionUsingDocuments(question, {
+        ...options,
+        retrieveChunks: retrieveFor(targetVector),
+        isSourceAvailable: () => true,
+        generateEvidenceAnswer: async ({ chunks }) => evidenceReply(chunks, ["S1"]),
+      });
+      assert.equal(result.status, "answered", "the service itself saw no change");
+      fromAnotherProcess("archive", target); // between the last check and the hand-off
+      return result;
+    },
+  });
+
+  const response = await request(app).post("/api/ask").send({ question: QUESTION });
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error, SOURCES_CHANGED_MESSAGE);
+});
+
+test("the publication hand-off runs inside the write lock, so no process can commit during it", () => {
+  const guard = archiveService.createSourceGuard(db, { withTransaction });
+  let heldDuringHandOff = null;
+  guard.publish(() => {
+    heldDuringHandOff = writeLockIsHeld();
+  });
+  assert.equal(heldDuringHandOff, true);
+  assert.equal(writeLockIsHeld(), false, "released afterwards");
+});
+
+test("Repair Planner: readiness, the plan run and the checklist draft are saved inside the write lock", async () => {
+  const { targetVector } = seedPair();
+  const lockSeen = [];
+  const planRuns = {
+    save: () => {
+      lockSeen.push(writeLockIsHeld());
+      return "run-1";
+    },
+    saveChecklistDraft: () => {
+      lockSeen.push(writeLockIsHeld());
+      return "draft-1";
+    },
+  };
+  const { result } = await runPlanner({ targetVector, planRuns });
+  assert.equal(result.status, "completed");
+  assert.ok(lockSeen.length >= 1 && lockSeen.every(Boolean), `lock held at every save: ${lockSeen}`);
+});
+
+test("Repair Planner: a source archived and restored between turns fails the run", async () => {
+  const { target, targetVector } = seedPair();
+  const planRuns = recordingPlanRuns();
+  const { result } = await runPlanner({
+    targetVector,
+    planRuns,
+    beforeFinalize: () => {
+      fromAnotherProcess("archive", target);
+      fromAnotherProcess("restore", target);
+    },
+  });
+  assert.equal(result.reason, "sources_changed");
+  assert.equal(planRuns.saved.drafts, 0);
+});
+
+test("GET suggested-procedures: an archive committed after the service returns, before publication, is a 409", async () => {
+  seedPair();
+  const express = (await import("express")).default;
+  const { createSymptomsRouter } = await import("../src/routes/symptoms.js");
+  const symptomId = Number(
+    db
+      .prepare("INSERT INTO symptoms (vehicle_id, title, description, system) VALUES (?, 'Brake pad caliper bolts torque', '', 'Brakes')")
+      .run(vehicleId).lastInsertRowid
+  );
+  db.prepare("INSERT INTO procedures (vehicle_id, title, system, steps) VALUES (?, 'Replace the front brake pads', 'Brakes', 'brake pad caliper bolts')").run(
+    vehicleId
+  );
+  const app = express().use(
+    "/api/symptoms",
+    createSymptomsRouter({
+      suggestProcedures: async (symptomRecord, candidateList, options) => {
+        const result = await suggestProceduresForSymptom(symptomRecord, candidateList, { ...options, isAiConfigured: false });
+        assert.ok(result.citations.length > 0);
+        fromAnotherProcess("archive", result.citations[0].documentId);
+        return result;
+      },
+    })
+  );
+
+  const response = await request(app).get(`/api/symptoms/${symptomId}/suggested-procedures`);
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error, SOURCES_CHANGED_MESSAGE);
+});
+
+test("Ask: a passage from a document archived BEFORE the request (a stale source) is never published", async () => {
+  const { target } = seedPair();
+  fromAnotherProcess("archive", target);
+  const stale = db.prepare("SELECT id, document_id, page_number, chunk_index, chunk_text FROM document_chunks WHERE document_id = ?").get(target);
+  await rejectsAsChanged(
+    askQuestionUsingDocuments(QUESTION, {
+      // A retriever that did not filter (a stale cache, a future bug): the guard still refuses it.
+      retrieveChunks: async () => [
+        {
+          chunkId: stale.id,
+          documentId: target,
+          pageNumber: stale.page_number,
+          chunkIndex: stale.chunk_index,
+          chunkText: stale.chunk_text,
+          documentTitle: "stale",
+          retrievalMode: "hybrid",
+          semanticScore: 0.9,
+          totalQueryTerms: 1,
+          chunkMatchedTerms: 1,
+        },
+      ],
+      isSourceAvailable: () => true,
+      generateEvidenceAnswer: async ({ chunks }) => evidenceReply(chunks, ["S1"]),
+    })
+  );
 });

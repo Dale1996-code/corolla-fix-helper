@@ -18,7 +18,8 @@ only for now; the Documents-page controls come in a separate change.
 
 Only `documents.archived_at`, `archived_reason`, and `archive_batch` change. Every change is
 journalled in `document_archive_log`, with a digest of the document's chunk rows that restore
-re-checks and the **operation id** of the run that made it.
+re-checks and the **operation id** of the run that made it. A permanent delete is journalled there
+too (migration 010), so the log records every way a document leaves or returns to the library.
 
 ## The command
 
@@ -65,11 +66,18 @@ npm run library:archive -- --log --batch track1-plant
   zero), when an id repeats, or when there are no ids.
 - `--archive` needs `--reason`.
 - Every run prints `Document ids:`, the exact documents it changes (or would).
-- `--apply` checks the plan on a **read-only** connection first. A plan naming a document that does
-  not exist is `REFUSED`: nothing is written, **no migration runs**, and the command exits 1. A plan
-  with nothing to change also writes nothing. Only then is the database initialized like app
-  start-up (the output names any migration that ran, `Migrations applied first: …`), and the change
-  is planned again and applied inside one transaction.
+- **The whole request is validated before any database is opened**, by the same function the
+  preview and the write use (`validateArchiveRequest`): plan CSVs, ids, the batch name, the operation
+  id, and the reason (required to archive, at most 500 characters). A dry run therefore refuses
+  exactly what `--apply` would.
+- `--apply` then plans on a **read-only** connection. A plan naming a document that does not exist
+  is `REFUSED` and a plan with nothing to change stops; either way nothing is written, and the
+  command exits 1 on a refusal.
+- **The command never upgrades a database.** On a database that is not on the archive schema
+  (migrations 009 and 010) `--apply` is `REFUSED` with nothing written, and says to start the app
+  once against it. Starting the app is the one place any migration runs, so an archive request,
+  accepted or refused, can never change the schema.
+- Only then is the change planned again and applied inside one transaction.
 - A document already in the requested state is skipped, so a run can be repeated safely.
 - **Undo is exact.** Each run gets its own operation id. `--restore --operation <id>` brings back
   only the documents that run archived and that are still archived *by it*: an earlier run that
@@ -79,47 +87,69 @@ npm run library:archive -- --log --batch track1-plant
 - The restore output says whether each document's chunks are byte-identical to when it was
   archived. A difference means the document was re-extracted while archived.
 
-**Before `--apply` on the real library:** run `npm run backup -- "<folder>"`. Archiving is reversible
-on its own, but a backup also covers mistakes outside it. Rehearse first on a `VACUUM INTO` copy
-by pointing `DATABASE_FILE` at the copy.
+**Before `--apply` on the real library:** run `npm run backup -- "<folder>"`, then start this build
+of the app once (it applies migrations 008 to 010). Archiving is reversible on its own, but a backup
+also covers mistakes outside it. Rehearse first on a `VACUUM INTO` copy: point `DATABASE_FILE` at
+the copy and start the app against it once to upgrade it.
 
 ## It is safe while the app is running
 
 The server keeps every embedded chunk in memory. That cache is keyed on the **library generation**,
-the largest id in `document_archive_log`. Each archive or restore appends a row in the same
-transaction as the change, so a running server reloads the cache at its next question and never
-serves an archived chunk, even when the change came from the command in another process.
+the largest id in `document_archive_log`. Each archive, restore, or permanent delete appends a row
+in the same transaction as the change, so a running server reloads the cache at its next question
+and never serves an archived or deleted chunk, even when the change came from another process.
 
 Keyword retrieval reads SQLite directly every time and needs nothing extra.
 
-Starting the app while the command initializes the same database is safe too: each migration
-re-checks, after taking the write lock, whether another process has just applied it
-(`runMigration` in `initDatabase.js`).
+The command never initializes a database, so it cannot race app start-up over a migration. Each
+migration also re-checks, after taking the write lock, whether another process has just applied it
+(`runMigration` in `initDatabase.js`), which covers the app racing any other script that does
+initialize (the backfills).
 
 ### Requests in progress
 
-A request that is waiting on a model when the command archives a document follows one rule, in
-`documentArchiveService.js` ("Consistency boundary"):
+Ask, the Repair Planner, and procedure suggestions read evidence, wait on a model, then publish.
+Another process can commit at any moment in between: synchronous JavaScript does not stop the
+archive command, which has its own connection. The contract (`documentArchiveService.js`,
+"Consistency boundary"; one shared mechanism, `createSourceGuard`):
 
-- **Retrieval** re-reads the active set after each wait. The embedding cache is read *after* the
-  query is embedded, and after a rerank any candidate whose document was archived meanwhile is
-  dropped (the freed slots are refilled from the rest of the pool). What retrieval returns is the
-  active library as of its last synchronous step. A document *restored* while the query is
-  embedded is searched; one restored during a rerank is not added, since that would need another
-  paid rerank.
-- **Ask, the Repair Planner, and procedure suggestions** check **every** document whose passages
-  the model was shown (cited or not) after the model returns, and before anything is verified,
-  scored, saved, or sent (`assertSourcesActive`). If one was archived, the whole result is
-  discarded, because dropping its citation would keep its influence on the text. The owner sees
-  "A document this answer was based on was archived while the answer was being prepared, so the
-  answer was discarded. Please try again." Nothing calls the model again on its own.
-  - Ask and suggestions answer `409` with that message.
-  - The planner checks after every model turn, so no further paid turn is spent, and once more
-    before readiness, the plan run, and the checklist draft are built. Its `error` frame carries
-    `code: "planner_sources_changed"`, `reason: "sources_archived"`.
-- **The boundary:** the check reads the database, not a cache, so an archive committed by any
-  process before the check is seen. One committed after it is treated like an archive made after
-  the answer was delivered: archiving never recalls an answer already shown.
+1. **Every change is an event.** Archive, restore, and permanent delete each append a row to
+   `document_archive_log` in the same transaction as the change, so the library generation moves
+   on all three, in any process.
+2. **A watermark first.** A request reads the generation before it reads any evidence, then notes
+   every document whose passages it retrieved (whether or not they end up cited).
+3. **Retrieval's hand-off.** Retrieval's last step, just before selection, drops any candidate whose
+   document is archived or deleted at that moment. That one rule covers the query-embedding wait,
+   the gap between the vector-cache read and the keyword read, and the rerank wait. The freed slots
+   are refilled from the remaining candidates. A document *restored* during the embedding wait is
+   searched; one restored during a rerank is not added, since that would need another paid rerank.
+4. **Publication under the write lock.** The result is published only if no noted document has a
+   log event after the watermark and none is archived now. The check runs **inside** one
+   `BEGIN IMMEDIATE` transaction together with the hand-off, so no other process can commit
+   between them:
+   - Ask and suggestions: the response is handed to Express inside it;
+   - the planner: readiness, the plan run, the checklist draft, and the `done` frame are all built,
+     saved, and sent inside it.
+
+   The hand-off is synchronous and short. **No transaction or lock is ever held across a model
+   call or the embedding call.**
+5. **Earlier stops.** The same check runs, without the lock, after each model wait, only to stop
+   spending: no verification of an answer that cannot be published, and no further paid planner
+   turn. The guarantee is point 4.
+
+On a change, the whole result is discarded, because dropping a citation would keep the passage's
+influence on the text. The owner sees "A document this answer was based on was archived, restored,
+or deleted while the answer was being prepared, so the answer was discarded. Please try again."
+Nothing calls a model again on its own.
+
+- Ask and suggestions answer `409` with that message.
+- The planner's `error` frame carries `code: "planner_sources_changed"`, `reason: "sources_changed"`.
+
+**The boundary**, exactly: a change committed by any process before the publication transaction
+takes the write lock discards the result; a change committed after it commits is after publication
+(archiving never recalls an answer already sent). The rule is deliberately conservative: an archive
+that was then restored, or a change that happened before the passage reached the model, still
+discards.
 
 ## Backups and restores
 
@@ -142,6 +172,9 @@ A request that is waiting on a model when the command archives a document follow
   - a file in `CHUNK_ID_READERS` has any chunk query that is not exactly "columns from
     `document_chunks` where `id` is one of the given ids";
   - a retrieval join drops the predicate.
+- **Requests in progress:** `createSourceGuard` in `documentArchiveService.js` (above), used by
+  `routes/ask.js`, `routes/symptoms.js`, and the planner; retrieval's hand-off filter is
+  `withoutUnavailableDocuments` in `chunkRetrievalService.js`.
 - **Exact restore:** the digest covers chunk id, page, index, text, embedding bytes, and embedding
   version. It deliberately leaves out the N5 scope columns, which are derived and may be
   re-backfilled while a document is archived.
@@ -164,25 +197,39 @@ A request that is waiting on a model when the command archives a document follow
 
 ## Integration with N5 (applicability)
 
-- **No code overlap with PR #210.**
-  - #210 reads stored scope by chunk id for chunks that retrieval already returned, so an archived
-    chunk never reaches it.
-  - This change touches none of #210's files except shared docs (`CLAUDE.md`, `DATA_MODEL.md`,
-    `docs/api.md`). Merge conflicts there are textual.
-- **One integration step (not a blocker for this change on its own):** #210 adds
-  `services/chunkEntryScopeService.js`, a new reader of `document_chunks`, so the coverage guard
-  fails on the *combined* branch until that file is listed. When N5 is rebased onto main:
-  1. list it in **`CHUNK_ID_READERS`**, not `CHUNK_READERS`. The guard then checks its query's shape:
-     its one query, `SELECT id, scope_at_start, scope_version FROM document_chunks WHERE id IN (…)`,
-     passes (checked against #210 at `6c787be`), and a later edit that widened it would fail;
-  2. add a test that an Ask run never hands `loadChunkEntryScopes` the id of an archived document's
-     chunk: archive a document mid-request as `documentArchiveConsistency.test.js` does, and assert
-     on the ids the loader receives.
+- **Shared code with PR #210.** Both PRs change `server/src/services/aiAnswerService.js` (the
+  shared docs `CLAUDE.md`, `DATA_MODEL.md`, and `docs/api.md` too):
+  - #210 adds the scope loader (`withChunkEntryScopes`, `loadChunkEntryScopes`) and an
+    applicability profile, passed to `verifyEvidence`;
+  - #211 adds the `sourceGuard` option, notes the retrieved passages, and checks the guard after the
+    model call, immediately before that same `verifyEvidence` call.
+
+  The hunks are adjacent; the reviewer's read-only comparison found no conflict markers, but the
+  merge must keep the guard check before verification and the scope loader on the noted chunks.
+  #210 reads stored scope by chunk id for chunks retrieval already returned, so it adds no way for
+  an archived chunk to be selected.
+- **Integration steps (not blockers for this change on its own), when N5 is rebased onto main:**
+  1. list `services/chunkEntryScopeService.js` in **`CHUNK_ID_READERS`**, not `CHUNK_READERS`. The
+     guard then checks its query's shape: its one query,
+     `SELECT id, scope_at_start, scope_version FROM document_chunks WHERE id IN (…)`, passes (checked
+     against #210 at `6c787be`), and a later edit that widened it would fail;
+  2. add these tests, **with applicability checking enabled** (the real scope loader and an
+     applicability profile set), each archiving from another process as
+     `documentArchiveConsistency.test.js` does:
+     - a document archived **before** the request: none of its chunk ids reach
+       `loadChunkEntryScopes` (assert on the ids an injected `loadEntryScopes` receives);
+     - a document archived **during retrieval** (the query-embedding wait, and between the vector
+       and keyword reads): none of its chunk ids reach the loader;
+     - a document archived, or archived and restored, **during generation**: the answer is
+       discarded (`409`, `sources_changed`), whatever the applicability verdicts were;
+     - the loader only annotates: the chunks the verifier sees are exactly the chunks the guard
+       noted, no more.
+
   The guard is not loosened for this: `CHUNK_READERS` stays an explicit list, and
   `CHUNK_ID_READERS` is stricter than it.
 - **The N5 guards still hold** (`applicabilityNotEnforced.test.js`, `applicabilityScopeNotRead.test.js`).
   The archive reads no scope column; its digest names its columns.
-- **Migration numbers:** 009 is taken by the archive. Anything N5 adds is 010 or later.
+- **Migration numbers:** 009 and 010 are taken by the archive. Anything N5 adds is **011 or later**.
 - **Measurements:** N5's real-library sweeps (`diagnose:applicability`, the corpus-impact and
   chunk-boundary tools) read all stored chunks. After the cleanup is applied, compare code versions
   on the same snapshot, and note whether a number covers the active library or the whole stored
@@ -215,14 +262,37 @@ databases, and no paid API.
 
 Each protection was also removed on purpose, one at a time, and a test failed every time (17 of 17).
 
+### Follow-up review of `fc32b95` (2026-11-30)
+
+A focused Codex follow-up rated findings 3, 4, and 6 resolved and found four remaining problems.
+Each was reproduced here by a test that failed first (two of them had been confirmed by the
+reviewer from source only).
+
+| Finding | Root cause | Correction | Regression tests |
+| --- | --- | --- | --- |
+| P1: default hybrid retrieval could return a document archived between the vector-cache read and the keyword read | Two reads, with nothing after them, and another process can commit between any two statements | Retrieval's hand-off filter, the last read before selection, on both the default and the rerank path (replacing the rerank-only filter) | `documentArchiveConsistency.test.js`: an archive between the two reads, through an injectable `loadEmbeddingCache` |
+| P1: the final AI check saw only "archived now" (missing an archive then restore, and a delete), and ran before publication | It read current state, not history; deletes left no record; nothing held other writers off between check and hand-off | Deletes are logged (migration 010); `createSourceGuard` checks for any event since the request's watermark, and publishes inside the write lock with the check (planner readiness and draft persistence included) | Same file: archive and restore during generation (Ask, planner), delete during generation, an archive between the service's last check and publication (Ask route, suggestions route), the lock held during the hand-off and during the planner's saves, a stale source archived before the request |
+| P2: a request rejected for its reason length could still upgrade a migration-007 database | Only the reason's presence was checked before the database was initialized | One `validateArchiveRequest` for preview and apply, run before any database is opened; and the command no longer upgrades databases at all | `documentArchiveCliSafety.test.js`: an overlong reason on a migration-007 copy (byte-identical) and on an upgraded one, `--apply` refusing a database that is not upgraded, five invalid requests refused by the preview |
+| P2: editing migration 009 stranded databases that had applied its original text | A migration was edited instead of added | 009 restored byte-for-byte; migration 010 rebuilds the log (operation ids, delete events), keeping every row and id, keeping operation ids it already has, inventing none | `documentArchiveMigration.test.js`: migration-007, original-009, and revised-009 databases upgraded by a real app start; history identical; old batches restore; an old operation id still undoes; a second start changes nothing |
+| N5 documentation claimed no shared code | Both PRs change `aiAnswerService.js` | Corrected above, with the integration tests to add and migration numbering from 011 | (documentation) |
+
+Every new protection was removed on purpose and a test failed each time (17 of 17), and the first
+round's CSV, duplicate, Undo, and migration-race protections are still caught.
+
 Remaining limits:
 
-- An archive committed after a request's final check is not recalled (the boundary above).
+- A change committed after a result's publication transaction is not recalled (the boundary).
+- The rule is conservative: an archive that was restored, or a change before the passage reached
+  the model, still discards the request.
 - A document restored during a rerank is not added to that search.
-- A planner run that saw an archived source fails as a whole; the owner starts it again.
+- A planner run whose sources changed fails as a whole; the owner starts it again.
+- Publication waits for the write lock like any write (up to the 5-second busy timeout) if another
+  process holds it; a longer hold fails that request with an error.
+- Re-extracting a document while a request is in progress (`recover:zero-chunks` in another
+  process) is not an archive event and is not detected; it is unrelated to archiving.
 - Upload and import read the PDFs of documents without a fingerprint whose size matches the upload
   (none, in practice; 7 such documents exist in the owner's library).
-- `operation_id` was added to migration 009, which has not run on the live library. A throwaway
-  copy migrated by the first version has the log without it; recreate such a copy.
-- The `beforeMigration` option of `initializeDatabase` exists only so a test can open the race
-  window deterministically.
+- Log rows written before migration 010 have no operation id; their documents are restored by id or
+  by batch label.
+- The `beforeMigration` option of `initializeDatabase` and the `loadEmbeddingCache` option of
+  retrieval exist so tests can reach the race windows deterministically.
