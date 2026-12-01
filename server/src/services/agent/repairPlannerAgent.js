@@ -253,7 +253,12 @@ export async function runRepairPlannerAgent(request, options = {}) {
   // Run-wide so one chunk keeps one id across every search: a torque table
   // cited for the front brakes is the same evidence for the rear brakes.
   const sources = createSourceRegistry();
-  const registry = createToolRegistry({ retrieve, trusted, sources });
+  // Searches carry the run's guard, so a rerank pool is noted in it too.
+  const registry = createToolRegistry({
+    retrieve: (query, retrieveOptions) => retrieve(query, { ...retrieveOptions, sourceGuard }),
+    trusted,
+    sources,
+  });
   const validTaskIds = new Set(trusted.tasks.map((task) => task.id));
 
   const artifacts = {
@@ -278,6 +283,13 @@ export async function runRepairPlannerAgent(request, options = {}) {
     emit({ type: "status", message: "Analyzing repair brief..." });
 
     for (let turn = 0; turn < maxTurns; turn += 1) {
+      // Before each model call: the input carries every passage registered so
+      // far, so a source changed while a tool ran must not reach the model.
+      // This cannot stop a change committed DURING the call; the check after
+      // the call, and publication's check under the lock, cover that.
+      sourceGuard.note(sources.list());
+      sourceGuard.assertUnchanged();
+
       const turnSpan = tracer.startSpan("model_turn", { turn: turn + 1 });
       const pendingToolCalls = [];
 

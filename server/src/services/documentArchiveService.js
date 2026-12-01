@@ -50,6 +50,14 @@ const REASON_MAX_LENGTH = 500;
 // upgrades a database itself.
 export const ARCHIVE_LOG_EVENTS_MIGRATION = "010_document_archive_log_events";
 
+export const NOT_UPGRADED_MESSAGE =
+  "This database is not upgraded to the archive schema (migrations 009 and 010). The archive command never upgrades a database: start the app once against it to upgrade it (take a backup first: npm run backup), then run this again.";
+
+/** Whether the archive log has operation ids (migration 010, or the unmerged revision of 009). */
+function hasOperationIds(database) {
+  return hasArchiveLog(database) && database.prepare("PRAGMA table_info(document_archive_log)").all().some((column) => column.name === "operation_id");
+}
+
 /**
  * One document's line in an archive plan or result.
  *
@@ -146,16 +154,18 @@ export function getLibraryGeneration(database) {
 //      library generation) therefore moves on every such change, in any process.
 //   2. A request reads that generation (its watermark) BEFORE it reads any
 //      evidence, and notes every document whose passages it retrieved.
-//   3. Retrieval's last step drops candidates whose document is archived or
-//      deleted at that moment (chunkRetrievalService), so what it returns was
-//      active at its last read.
+//   3. Retrieval's last availability check drops candidates whose document is
+//      archived or deleted at that moment (chunkRetrievalService). With
+//      reranking it also runs before the pool is built, and the pool is noted
+//      here: the reranker orders all of it.
 //   4. The result is published only if no noted document has a log event after
 //      the watermark and none is archived now -- checked INSIDE the write
 //      transaction that hands the result over (SourceGuard.publish), so no
 //      process can commit between the check and the hand-off. Nothing is held
 //      across a model call; the hand-off is synchronous and short.
-//   5. The same check runs after each model wait without the lock, only to stop
-//      early (no further paid planner turn). It is not the guarantee; 4 is.
+//   5. The same check runs without the lock after each model wait (and a
+//      rerank), and in the planner before each model call, only to stop early.
+//      It cannot catch a change committed during a call. The guarantee is 4.
 //
 // On a change the whole result is discarded -- dropping a citation would keep
 // the passage's influence on the text -- and the owner is asked to try again.
@@ -484,20 +494,23 @@ export function planArchiveChange(
   const supported = hasArchiveSupport(database);
 
   if (action === "restore" && safeOperation) {
-    ids = isArchiveSchemaReady(database)
-      ? database
-          .prepare(
-            `SELECT log.document_id AS id
-             FROM document_archive_log AS log
-             JOIN documents ON documents.id = log.document_id
-             WHERE log.operation_id = ? AND log.action = 'archive' AND documents.archived_at IS NOT NULL
-               AND log.id = (SELECT MAX(latest.id) FROM document_archive_log AS latest
-                             WHERE latest.document_id = log.document_id AND latest.action = 'archive')
-             ORDER BY log.document_id`
-          )
-          .all(safeOperation)
-          .map((row) => Number(row.id))
-      : [];
+    // An operation id only means something on the upgraded log. Saying "nothing
+    // to restore" there would report success the command could not have had.
+    if (!isArchiveSchemaReady(database)) {
+      throw new Error(NOT_UPGRADED_MESSAGE);
+    }
+    ids = database
+      .prepare(
+        `SELECT log.document_id AS id
+         FROM document_archive_log AS log
+         JOIN documents ON documents.id = log.document_id
+         WHERE log.operation_id = ? AND log.action = 'archive' AND documents.archived_at IS NOT NULL
+           AND log.id = (SELECT MAX(latest.id) FROM document_archive_log AS latest
+                         WHERE latest.document_id = log.document_id AND latest.action = 'archive')
+         ORDER BY log.document_id`
+      )
+      .all(safeOperation)
+      .map((row) => Number(row.id));
   } else if (!ids.length && action === "restore" && safeBatch) {
     ids = supported
       ? database
@@ -596,9 +609,7 @@ export function applyArchiveChange(
   }
 
   if (!isArchiveSchemaReady(database)) {
-    throw new Error(
-      "This database is not upgraded to the archive schema (migrations 009 and 010). Start the app once to upgrade it (take a backup first)."
-    );
+    throw new Error(NOT_UPGRADED_MESSAGE);
   }
 
   return withTransaction(() => {
@@ -685,13 +696,22 @@ export function listArchiveLog(database, { documentId, batch, operation, limit =
     params.push(validateBatch(batch));
   }
 
+  const operationIds = hasOperationIds(database);
+
   if (operation) {
+    if (!operationIds) {
+      throw new Error(NOT_UPGRADED_MESSAGE);
+    }
     clauses.push("operation_id = ?");
     params.push(validateOperation(operation));
   }
 
   const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100000) : 1000;
-  const columns = "id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, operation_id, created_at";
+  // A log from before migration 010 has no operation ids: its history is still
+  // listed, with none.
+  const columns = `id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, ${
+    operationIds ? "operation_id" : "NULL AS operation_id"
+  }, created_at`;
   const rows = database
     .prepare(
       `SELECT ${columns} FROM (

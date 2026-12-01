@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -241,4 +242,51 @@ test("starting the app twice applies migration 010 once and changes nothing the 
   const first = inspect(file);
   startApp(file);
   assert.deepEqual(inspect(file), first);
+});
+
+// --- Review of 76aabd5: the command on databases not yet at migration 010 ---------
+//
+// The archive command never upgrades a database. On one that is not at 010 it
+// must not report success it could not have had, and its read-only modes must
+// either read the old layout or say plainly that an upgrade is needed.
+
+const sha = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+test("on a revised-009 database, an operation Undo refuses (exit 1) instead of reporting a successful no-op", () => {
+  const file = fixture("cli-revised-undo", "revised-009");
+  const before = sha(file);
+  for (const args of [
+    ["--restore", "--apply", "--operation", OLD_OPERATION],
+    ["--restore", "--operation", OLD_OPERATION],
+  ]) {
+    const result = runCli(file, args);
+    assert.equal(result.status, 1, `${args.join(" ")}: must not exit 0`);
+    assert.match(result.stdout + result.stderr, /not upgraded/i);
+    assert.doesNotMatch(result.stdout, /nothing to change/i);
+  }
+  assert.equal(sha(file), before);
+});
+
+test("--apply on a database not at 010 refuses before reporting a no-op", () => {
+  const file = fixture("cli-original-noop", "original-009");
+  const before = sha(file);
+  // alpha is already archived there: before the fix this printed "nothing to change", exit 0.
+  const result = runCli(file, ["--archive", "--apply", "--document-id", String(alpha), "--reason", "again"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout + result.stderr, /not upgraded/i);
+  assert.equal(sha(file), before);
+});
+
+test("--log reads an original-009 database's history, read-only; filtering by operation says an upgrade is needed", () => {
+  const file = fixture("cli-original-log", "original-009");
+  const before = sha(file);
+  const log = runCli(file, ["--log"]);
+  assert.equal(log.status, 0, log.stderr);
+  assert.match(log.stdout, /3 entries/);
+  assert.match(log.stdout, /operation=-/);
+
+  const byOperation = runCli(file, ["--log", "--operation", OLD_OPERATION]);
+  assert.equal(byOperation.status, 1);
+  assert.match(byOperation.stderr, /not upgraded/i);
+  assert.equal(sha(file), before, "read-only");
 });

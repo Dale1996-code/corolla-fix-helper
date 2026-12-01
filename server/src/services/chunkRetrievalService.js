@@ -140,10 +140,10 @@ function normalizeKeywordResult(row, terms) {
   };
 }
 
-// Retrieval's hand-off (documentArchiveService.js, "Consistency boundary", 3).
-// Applied as the last read before selection, so nothing retrieval returns was
-// archived or deleted at that read: not during the query-embedding wait, not
-// between the vector-cache read and the keyword read (another process can
+// Retrieval's availability check (documentArchiveService.js, "Consistency
+// boundary", 3). The last one before selection, so nothing retrieval returns
+// was archived or deleted at that check: not during the query-embedding wait,
+// not between the vector-cache read and the keyword read (another process can
 // commit between any two statements), not during a rerank. The freed slots are
 // refilled by the selection step from the remaining candidates.
 function withoutUnavailableDocuments(candidates) {
@@ -285,6 +285,10 @@ async function retrieveHybridChunks(
     rerank = rerankChunks,
     maxChunksPerSource = config.retrievalMaxChunksPerSource,
     loadEmbeddingCache = loadChunkEmbeddingCache,
+    // The calling request's consistency guard (documentArchiveService.js), when
+    // it has one: the rerank pool is noted in it, because the reranker sees and
+    // orders every candidate in the pool, not only the ones returned.
+    sourceGuard = null,
   } = {}
 ) {
   const terms = tokenizeQuestion(question);
@@ -384,18 +388,26 @@ async function retrieveHybridChunks(
   // reranker reorder it, then slice to the requested limit. Any reranker failure
   // is handled inside rerank() by returning the pool untouched, so this never
   // breaks a working Ask request.
+  const available = withoutUnavailableDocuments(fused);
+
   if (!rerankEnabled) {
-    return selectDiverseResults(withoutUnavailableDocuments(fused), { limit: safeLimit, maxChunksPerSource });
+    return selectDiverseResults(available, { limit: safeLimit, maxChunksPerSource });
   }
 
+  // The pool is built from available candidates only, so the reranker is never
+  // shown a passage that was already archived or deleted.
   const poolSize = Math.max(safeLimit, getSafeLimit(rerankCandidateLimit));
-  const candidatePool = fused.slice(0, poolSize);
+  const candidatePool = available.slice(0, poolSize);
+  sourceGuard?.note(candidatePool);
   const reordered = await rerank(question, candidatePool);
 
-  // The rerank call is a wait too, so the hand-off filter runs after it. The
-  // reranker scored each candidate on its own, so the order of the rest stands.
+  // The rerank call is a wait. Every pool document shaped the order, returned
+  // or not, so if any changed during the wait the ranking is rejected with the
+  // request -- before the answer model is paid for. Without a guard (a direct
+  // caller), the hand-off filter below still keeps unavailable documents out.
   // A document RESTORED during this wait was not in the pool and is not added:
   // that would need another (paid) rerank.
+  sourceGuard?.assertUnchanged();
   const stillActive = withoutUnavailableDocuments(Array.isArray(reordered) ? reordered : candidatePool);
 
   // Diversify AFTER reranking: the reranker sees the whole pool and produces the

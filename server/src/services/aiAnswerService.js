@@ -820,6 +820,7 @@ export async function askQuestionUsingDocuments(
   const rawChunks = await retrieveChunks(retrievalQuestion, {
     limit: chunkLimit,
     mode: "hybrid",
+    sourceGuard,
   });
   // Fail closed before assigning model-facing source labels. A malformed row
   // must not become S1/S2 just because another row in the same retrieval result

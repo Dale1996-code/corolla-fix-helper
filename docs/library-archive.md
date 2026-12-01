@@ -73,10 +73,16 @@ npm run library:archive -- --log --batch track1-plant
 - `--apply` then plans on a **read-only** connection. A plan naming a document that does not exist
   is `REFUSED` and a plan with nothing to change stops; either way nothing is written, and the
   command exits 1 on a refusal.
-- **The command never upgrades a database.** On a database that is not on the archive schema
-  (migrations 009 and 010) `--apply` is `REFUSED` with nothing written, and says to start the app
-  once against it. Starting the app is the one place any migration runs, so an archive request,
-  accepted or refused, can never change the schema.
+- **The archive command never upgrades a database.** On a database that is not on the archive
+  schema (migrations 009 and 010) `--apply` is `REFUSED` with nothing written, and says to start
+  the app once against it. The schema is checked before anything is reported as done, so even a
+  request with nothing to change is refused there rather than reported as a successful no-op. An
+  archive request, accepted or refused, can never change the schema. (Starting the app upgrades a
+  database; so do the scripts that initialize one on `--apply`, such as `backfill:applicability`
+  and `recover:zero-chunks`.)
+- On a database that is not at migration 010, `--restore --operation` (an Undo) and
+  `--log --operation` fail with that upgrade message, because operation ids do not exist there yet.
+  `--log` on its own still lists the older history, with no operation ids.
 - Only then is the change planned again and applied inside one transaction.
 - A document already in the requested state is skipped, so a run can be repeated safely.
 - **Undo is exact.** Each run gets its own operation id. `--restore --operation <id>` brings back
@@ -118,11 +124,18 @@ archive command, which has its own connection. The contract (`documentArchiveSer
    on all three, in any process.
 2. **A watermark first.** A request reads the generation before it reads any evidence, then notes
    every document whose passages it retrieved (whether or not they end up cited).
-3. **Retrieval's hand-off.** Retrieval's last step, just before selection, drops any candidate whose
-   document is archived or deleted at that moment. That one rule covers the query-embedding wait,
-   the gap between the vector-cache read and the keyword read, and the rerank wait. The freed slots
-   are refilled from the remaining candidates. A document *restored* during the embedding wait is
-   searched; one restored during a rerank is not added, since that would need another paid rerank.
+3. **Retrieval's availability check.** Retrieval's last availability check, just before
+   selection, drops any candidate whose document is archived or deleted at that moment. (The
+   selection step reads only the documents' content-group keys after it.) That one rule covers the
+   query-embedding wait and the gap between the vector-cache read and the keyword read. The freed
+   slots are refilled from the remaining candidates. A document *restored* during the embedding
+   wait is searched.
+
+   With reranking on, the same check runs **before** the pool is built, so the reranker is never
+   shown an unavailable passage. The pool is noted in the request's guard, because the reranker
+   orders every passage in it, returned or not. If any pool document changes during the rerank,
+   the ranking is rejected with the request, before the answer model is paid for. A document
+   restored during a rerank is not added, since that would need another paid rerank.
 4. **Publication under the write lock.** The result is published only if no noted document has a
    log event after the watermark and none is archived now. The check runs **inside** one
    `BEGIN IMMEDIATE` transaction together with the hand-off, so no other process can commit
@@ -133,9 +146,13 @@ archive command, which has its own connection. The contract (`documentArchiveSer
 
    The hand-off is synchronous and short. **No transaction or lock is ever held across a model
    call or the embedding call.**
-5. **Earlier stops.** The same check runs, without the lock, after each model wait, only to stop
-   spending: no verification of an answer that cannot be published, and no further paid planner
-   turn. The guarantee is point 4.
+5. **Earlier stops.** The same check runs, without the lock:
+   - after each model wait (and after a rerank), so nothing is verified that cannot be published;
+   - in the planner, also **before each model call**, so a passage changed while a tool ran is not
+     sent to the model.
+
+   These only save spending and keep changed passages from being sent. A change committed
+   **during** a model call can only be caught after it. The guarantee is point 4.
 
 On a change, the whole result is discarded, because dropping a citation would keep the passage's
 influence on the text. The owner sees "A document this answer was based on was archived, restored,
@@ -270,7 +287,7 @@ reviewer from source only).
 
 | Finding | Root cause | Correction | Regression tests |
 | --- | --- | --- | --- |
-| P1: default hybrid retrieval could return a document archived between the vector-cache read and the keyword read | Two reads, with nothing after them, and another process can commit between any two statements | Retrieval's hand-off filter, the last read before selection, on both the default and the rerank path (replacing the rerank-only filter) | `documentArchiveConsistency.test.js`: an archive between the two reads, through an injectable `loadEmbeddingCache` |
+| P1: default hybrid retrieval could return a document archived between the vector-cache read and the keyword read | Two reads, with nothing after them, and another process can commit between any two statements | Retrieval's availability check, the last one before selection, on both the default and the rerank path (replacing the rerank-only filter) | `documentArchiveConsistency.test.js`: an archive between the two reads, through an injectable `loadEmbeddingCache` |
 | P1: the final AI check saw only "archived now" (missing an archive then restore, and a delete), and ran before publication | It read current state, not history; deletes left no record; nothing held other writers off between check and hand-off | Deletes are logged (migration 010); `createSourceGuard` checks for any event since the request's watermark, and publishes inside the write lock with the check (planner readiness and draft persistence included) | Same file: archive and restore during generation (Ask, planner), delete during generation, an archive between the service's last check and publication (Ask route, suggestions route), the lock held during the hand-off and during the planner's saves, a stale source archived before the request |
 | P2: a request rejected for its reason length could still upgrade a migration-007 database | Only the reason's presence was checked before the database was initialized | One `validateArchiveRequest` for preview and apply, run before any database is opened; and the command no longer upgrades databases at all | `documentArchiveCliSafety.test.js`: an overlong reason on a migration-007 copy (byte-identical) and on an upgraded one, `--apply` refusing a database that is not upgraded, five invalid requests refused by the preview |
 | P2: editing migration 009 stranded databases that had applied its original text | A migration was edited instead of added | 009 restored byte-for-byte; migration 010 rebuilds the log (operation ids, delete events), keeping every row and id, keeping operation ids it already has, inventing none | `documentArchiveMigration.test.js`: migration-007, original-009, and revised-009 databases upgraded by a real app start; history identical; old batches restore; an old operation id still undoes; a second start changes nothing |
@@ -279,13 +296,32 @@ reviewer from source only).
 Every new protection was removed on purpose and a test failed each time (17 of 17), and the first
 round's CSV, duplicate, Undo, and migration-race protections are still caught.
 
+### Review of `76aabd5` (2026-11-30)
+
+The review confirmed that the concurrency, migration, and publication corrections work, and found
+three P2 defects and one data-integrity edge. Each was reproduced by a test that failed first.
+
+| Finding | Root cause | Correction | Regression tests |
+| --- | --- | --- | --- |
+| P2: an archived passage could still reach the optional reranker, whose ordering then shaped the result | The availability check ran after the rerank, and the pool was not tracked | The check runs before the pool is built; the pool is noted in the request's guard, checked right after the rerank | `documentArchiveConsistency.test.js`: the reranker is never sent a passage archived before it is called; a pool document archived during the rerank (not among those returned) rejects the Ask request with no answer-model call |
+| P2: the planner could send one more model request carrying an already-archived passage | The check ran only after each model call | The same guard check also runs before each model call | Same file: a passage archived while a search runs is caught before turn 3 is requested |
+| P2: an Undo on a revised-009 database reported a successful no-op; `--log` failed on an original-009 database | The no-op was reported before the schema check; the log read `operation_id` unconditionally | Schema checked before any "done" or "nothing to change"; operation ids on an old layout give the upgrade message; `--log` lists old history without them | `documentArchiveMigration.test.js`: Undo and its dry run on revised-009, an `--apply` no-op on original-009, `--log` and `--log --operation` on original-009, all byte-identical |
+| Data integrity (from main, not this PR): a delete that could not get the write lock left the row with its PDF moved aside | A hand-rolled `ROLLBACK` threw "no transaction is active" and skipped the file restore | `deleteDocument` uses the existing `withTransaction` helper | `documentArchive.test.js`: another connection holds the lock; the delete fails, and the row and its PDF stay in place |
+
+Each new protection was removed on purpose and a test failed each time (10 of 10), including the
+wiring that passes Ask's and the planner's guard into retrieval.
+
 Remaining limits:
 
 - A change committed after a result's publication transaction is not recalled (the boundary).
 - The rule is conservative: an archive that was restored, or a change before the passage reached
   the model, still discards the request.
 - A document restored during a rerank is not added to that search.
+- Retrieval called directly, without a request guard (an eval script), filters unavailable
+  passages but cannot reject a ranking; every AI feature passes its guard.
 - A planner run whose sources changed fails as a whole; the owner starts it again.
+- Publication takes the write lock even for a response that used no sources (a refusal, "AI not
+  configured"). Skipping it there would save a little contention; deferred as an optimization.
 - Publication waits for the write lock like any write (up to the 5-second busy timeout) if another
   process holds it; a longer hold fails that request with an error.
 - Re-extracting a document while a request is in progress (`recover:zero-chunks` in another

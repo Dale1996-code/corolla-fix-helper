@@ -149,28 +149,29 @@ export async function deleteDocument(document) {
   }
 
   try {
-    db.exec("BEGIN IMMEDIATE TRANSACTION");
+    // withTransaction, not a hand-rolled BEGIN/ROLLBACK: when the write lock
+    // cannot be taken (another process holds it past the busy timeout), no
+    // transaction was opened, and an unconditional ROLLBACK threw "no
+    // transaction is active" -- hiding the real error and skipping the file
+    // restore below, so the row outlived its PDF.
+    withTransaction(() => {
+      db.prepare(`
+        UPDATE notes
+        SET related_entity_type = 'none',
+            related_entity_id = NULL,
+            document_id = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE related_entity_type = 'document' AND related_entity_id = ?
+      `).run(documentId);
 
-    db.prepare(`
-      UPDATE notes
-      SET related_entity_type = 'none',
-          related_entity_id = NULL,
-          document_id = NULL,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE related_entity_type = 'document' AND related_entity_id = ?
-    `).run(documentId);
-
-    // A delete is a library event, like archive and restore: it moves the
-    // library generation in the same transaction, so a request that was shown
-    // this document can tell it is gone (documentArchiveService.js).
-    logDocumentDeletion(db, documentId);
-    db.prepare("DELETE FROM documents WHERE id = ?").run(documentId);
-    pruneOrphanTags();
-
-    db.exec("COMMIT");
+      // A delete is a library event, like archive and restore: it moves the
+      // library generation in the same transaction, so a request that was
+      // shown this document can tell it is gone (documentArchiveService.js).
+      logDocumentDeletion(db, documentId);
+      db.prepare("DELETE FROM documents WHERE id = ?").run(documentId);
+      pruneOrphanTags();
+    });
   } catch (error) {
-    db.exec("ROLLBACK");
-
     // Restore the file we moved aside so the row and its PDF stay consistent.
     if (movedAside) {
       await fs.rename(movedAside, resolved.absoluteFilePath);

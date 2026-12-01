@@ -698,3 +698,122 @@ test("Ask: a passage from a document archived BEFORE the request (a stale source
     })
   );
 });
+
+// --- Review of 76aabd5 ------------------------------------------------------------
+
+test("the reranker is never sent a passage from a document archived before it is called", async () => {
+  const { target, other, targetVector } = seedPair();
+  let cacheReads = 0;
+  let sentToReranker = null;
+  const chunks = await retrieveRelevantChunks(QUESTION, {
+    createQueryEmbedding: async () => targetVector,
+    loadEmbeddingCache: () => {
+      const rows = loadChunkEmbeddingCache();
+      cacheReads += 1;
+      if (cacheReads === 2) fromAnotherProcess("archive", target); // committed before the reranker is called
+      return rows;
+    },
+    rerankEnabled: true,
+    rerankCandidateLimit: 50,
+    rerank: async (_question, pool) => {
+      sentToReranker = ids(pool);
+      return pool;
+    },
+    limit: 50,
+    maxChunksPerSource: 0,
+  });
+
+  assert.ok(sentToReranker, "the reranker ran");
+  assert.ok(!sentToReranker.has(target), "the model must not rank an archived passage");
+  assert.ok(sentToReranker.has(other));
+  assert.ok(!ids(chunks).has(target));
+});
+
+test("Ask with reranking: a source the reranker was shown, archived during the rerank, rejects the request before the answer model", async () => {
+  const { targetVector } = seedPair();
+  let answerCalls = 0;
+  let archivedFromPool = null;
+  await rejectsAsChanged(
+    askQuestionUsingDocuments(QUESTION, {
+      retrieveChunks: (question, options) =>
+        retrieveRelevantChunks(question, {
+          ...options,
+          createQueryEmbedding: async () => targetVector,
+          maxChunksPerSource: 0,
+          rerankEnabled: true,
+          rerankCandidateLimit: 50,
+          rerank: async (_question, pool) => {
+            assert.ok(pool.length > 8, "the pool is wider than the answer's passages");
+            // The LOWEST-ranked candidate: it will not be among the 8 returned,
+            // but the reranker saw it and it shaped the order of the rest.
+            archivedFromPool = pool[pool.length - 1].documentId;
+            fromAnotherProcess("archive", archivedFromPool);
+            return pool;
+          },
+        }),
+      isSourceAvailable: () => true,
+      generateEvidenceAnswer: async ({ chunks }) => {
+        answerCalls += 1;
+        return evidenceReply(chunks, ["S1"]);
+      },
+    })
+  );
+  assert.ok(archivedFromPool);
+  assert.equal(answerCalls, 0, "no paid answer call after the ranking was invalidated");
+});
+
+test("Repair Planner: a source archived while a tool runs is caught BEFORE the next model call", async () => {
+  const { target, targetVector } = seedPair();
+  let turns = 0;
+  let retrievals = 0;
+  const result = await runRepairPlannerAgent(
+    { brief: "Replace the front brake pads.", skillLevel: "beginner" },
+    {
+      streamTurn: async function* () {
+        turns += 1;
+        yield { type: "function_call", callId: `call_${turns}`, name: "search_repair_docs", arguments: { taskId: 1, query: QUESTION } };
+      },
+      retrieve: async (question, options) => {
+        retrievals += 1;
+        // The second search runs after turn 2's post-call check; the passage
+        // registered by the first search is archived while it runs.
+        if (retrievals === 2) fromAnotherProcess("archive", target);
+        return retrieveRelevantChunks(question, { ...options, createQueryEmbedding: async () => targetVector });
+      },
+      isAiConfigured: true,
+      planRuns: recordingPlanRuns(),
+    }
+  );
+  assert.equal(result.reason, "sources_changed");
+  assert.equal(turns, 2, "turn 3 would have sent the archived passage to the model");
+});
+
+test("Repair Planner with reranking: a pool document archived during a search's rerank stops the run before the next model call", async () => {
+  const { targetVector } = seedPair();
+  let turns = 0;
+  const result = await runRepairPlannerAgent(
+    { brief: "Replace the front brake pads.", skillLevel: "beginner" },
+    {
+      streamTurn: async function* () {
+        turns += 1;
+        yield { type: "function_call", callId: `call_${turns}`, name: "search_repair_docs", arguments: { taskId: 1, query: QUESTION } };
+      },
+      retrieve: (question, options) =>
+        retrieveRelevantChunks(question, {
+          ...options,
+          createQueryEmbedding: async () => targetVector,
+          rerankEnabled: true,
+          rerankCandidateLimit: 50,
+          rerank: async (_question, pool) => {
+            // The lowest-ranked pool passage: not returned, but it shaped the order.
+            fromAnotherProcess("archive", pool[pool.length - 1].documentId);
+            return pool;
+          },
+        }),
+      isAiConfigured: true,
+      planRuns: recordingPlanRuns(),
+    }
+  );
+  assert.equal(result.reason, "sources_changed");
+  assert.equal(turns, 1, "no model call after a ranking was invalidated");
+});

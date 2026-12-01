@@ -357,3 +357,29 @@ test("the library generation moves on every archive, restore, or delete and on n
   assert.equal(last.document_id, id);
   assert.match(last.operation_id, /^op-/);
 });
+
+// Review of 76aabd5: deleteDocument moves the PDF aside, then takes the write
+// lock. If taking the lock fails, the row is untouched -- so the PDF must come
+// back to where the row says it is.
+test("a delete that cannot get the write lock leaves the row AND its PDF in place", async () => {
+  const id = seedDocument("lockeddelete");
+  const document = db.prepare("SELECT * FROM documents WHERE id = ?").get(id);
+  const pdfPath = path.join(process.env.UPLOADS_DIR, document.stored_filename);
+  fs.mkdirSync(process.env.UPLOADS_DIR, { recursive: true });
+  fs.writeFileSync(pdfPath, "%PDF-1.4 locked delete");
+
+  const otherWriter = new DatabaseSync(process.env.DATABASE_FILE);
+  otherWriter.exec("BEGIN IMMEDIATE");
+  db.exec("PRAGMA busy_timeout = 0"); // fail at once instead of waiting 5 s
+  try {
+    await assert.rejects(deleteDocument(document), /locked|busy/i);
+  } finally {
+    db.exec("PRAGMA busy_timeout = 5000");
+    otherWriter.exec("ROLLBACK");
+    otherWriter.close();
+  }
+
+  assert.ok(db.prepare("SELECT id FROM documents WHERE id = ?").get(id), "the row is still there");
+  assert.ok(fs.existsSync(pdfPath), "the PDF is back where the row points");
+  assert.ok(!db.isTransaction, "no transaction left open");
+});

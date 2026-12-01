@@ -222,11 +222,13 @@ test("upgrading a pre-009 database keeps every chunk and embedding and leaves ev
   const chunksBefore = copy.prepare("SELECT id, chunk_text, embedding, embedding_version FROM document_chunks ORDER BY id").all();
   copy.close();
 
-  // An --apply with nothing to change writes nothing, not even the migration.
+  // Even an --apply with nothing to change is refused on a database that is
+  // not upgraded: it must not report a successful no-op, and it writes nothing.
   const before = fs.readFileSync(legacy);
   const noop = run(["--restore", "--apply", "--document-id", String(gamma)], legacy);
-  assert.equal(noop.status, 0, noop.stderr);
-  assert.match(noop.stdout, /found nothing to change/);
+  assert.equal(noop.status, 1);
+  assert.match(noop.stdout, /not upgraded/);
+  assert.doesNotMatch(noop.stdout, /nothing to change/);
   assert.ok(fs.readFileSync(legacy).equals(before));
 
   // The command never upgrades: it refuses, writing nothing. Starting the app

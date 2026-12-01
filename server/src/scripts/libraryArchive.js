@@ -47,6 +47,7 @@ import {
   applyArchiveChange,
   isArchiveSchemaReady,
   listArchiveLog,
+  NOT_UPGRADED_MESSAGE,
   planArchiveChange,
   validateArchiveRequest,
 } from "../services/documentArchiveService.js";
@@ -337,10 +338,7 @@ export function formatResult(result) {
   ];
 
   if (result.notUpgraded) {
-    lines.push(
-      "This database is not upgraded to the archive schema (migrations 009 and 010). This command never upgrades a database:",
-      "start the app once against it to upgrade it (take a backup first: npm run backup), then run this again."
-    );
+    lines.push(NOT_UPGRADED_MESSAGE);
   } else if (result.migrationPending && !applied) {
     lines.push(
       "Note: this database is not upgraded to the archive schema yet (migrations 009 and 010); --apply will refuse until the app has been started once against it."
@@ -461,8 +459,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     const refused = preview.rows.some((row) => row.status === "missing");
     const nothingToDo = !preview.rows.some((row) => row.status === "archive" || row.status === "restore");
 
-    if (!options.apply || refused || nothingToDo) {
-      console.log(formatResult({ ...preview, nothingToChange: options.apply && !refused }));
+    if (!options.apply || refused) {
+      console.log(formatResult(preview));
       if (refused) {
         process.exitCode = 1;
       }
@@ -470,10 +468,16 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
 
     // Step 3: never upgrade. A database that is not on the archive schema is
-    // refused before it is opened for writing.
+    // refused before it is opened for writing -- and before anything is
+    // reported as done, a no-op included.
     if (!isArchiveSchemaReady(readOnly)) {
       console.log(formatResult({ ...preview, notUpgraded: true }));
       process.exitCode = 1;
+      return;
+    }
+
+    if (nothingToDo) {
+      console.log(formatResult({ ...preview, nothingToChange: true }));
       return;
     }
 
