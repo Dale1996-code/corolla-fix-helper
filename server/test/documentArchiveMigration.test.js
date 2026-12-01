@@ -290,3 +290,24 @@ test("--log reads an original-009 database's history, read-only; filtering by op
   assert.match(byOperation.stderr, /not upgraded/i);
   assert.equal(sha(file), before, "read-only");
 });
+
+// --- Review of 4accb85: an operation-filtered log needs migration 010 -------------
+
+test("--log --operation refuses on a pre-009 and a revised-009 database; plain --log still reads both", () => {
+  for (const [name, variant, entries] of [
+    ["cli-007-log", "007", /no entries/],
+    ["cli-revised-log", "revised-009", /3 entries/],
+  ]) {
+    const file = fixture(name, variant);
+    const before = sha(file);
+
+    const byOperation = runCli(file, ["--log", "--operation", OLD_OPERATION]);
+    assert.equal(byOperation.status, 1, `${variant}: an operation-filtered log must not report success`);
+    assert.match(byOperation.stderr, /not upgraded/i);
+
+    const plain = runCli(file, ["--log"]);
+    assert.equal(plain.status, 0, `${variant}: ${plain.stderr}`);
+    assert.match(plain.stdout, entries);
+    assert.equal(sha(file), before, `${variant}: read-only`);
+  }
+});

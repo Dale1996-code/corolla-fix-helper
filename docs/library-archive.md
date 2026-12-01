@@ -311,6 +311,18 @@ three P2 defects and one data-integrity edge. Each was reproduced by a test that
 Each new protection was removed on purpose and a test failed each time (10 of 10), including the
 wiring that passes Ask's and the planner's guard into retrieval.
 
+### Review of `4accb85` (2026-12-01)
+
+The review confirmed the previous four corrections and found two P2 defects, both from source
+inspection; each was reproduced here by a test that failed first.
+
+| Finding | Correction | Regression tests |
+| --- | --- | --- |
+| P2: the planner's tool handler turned a source-change error into an ordinary tool error, so a second search in the same turn still ran (and paid for its rerank), and on the final allowed turn the run ended as "ran out of turns" | The tool handler re-throws `SourcesChangedError` to the existing run-level handler, which fails the run with `sources_changed` at once | `documentArchiveConsistency.test.js`: two searches in one turn (the second never runs); an invalidation on the final allowed turn reports the source change |
+| P2: `--log --operation` reported an empty success on a database from before 009, and filtered on a revised-009 database that already had the column but not migration 010 | Operation-filtered logs require migration 010 itself, checked before the "no log yet" return | `documentArchiveMigration.test.js`: `--log --operation` refused on migration-007 and revised-009 databases, plain `--log` still reading both, all byte-identical |
+
+Both protections were removed on purpose and a test failed each time (2 of 2).
+
 Remaining limits:
 
 - A change committed after a result's publication transaction is not recalled (the boundary).

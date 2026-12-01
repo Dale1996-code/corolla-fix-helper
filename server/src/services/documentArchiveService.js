@@ -679,6 +679,13 @@ export function applyArchiveChange(
  * @param {{ documentId?: number, batch?: string, operation?: string, limit?: number }} [filters]
  */
 export function listArchiveLog(database, { documentId, batch, operation, limit = 1000 } = {}) {
+  // Operation ids are a migration-010 feature, whatever columns an older
+  // layout happens to have; checked before the "no log yet" return, so an
+  // operation-filtered log never reports an empty success on an old database.
+  if (operation && !isArchiveSchemaReady(database)) {
+    throw new Error(NOT_UPGRADED_MESSAGE);
+  }
+
   if (!hasArchiveLog(database)) {
     return [];
   }
@@ -699,9 +706,6 @@ export function listArchiveLog(database, { documentId, batch, operation, limit =
   const operationIds = hasOperationIds(database);
 
   if (operation) {
-    if (!operationIds) {
-      throw new Error(NOT_UPGRADED_MESSAGE);
-    }
     clauses.push("operation_id = ?");
     params.push(validateOperation(operation));
   }

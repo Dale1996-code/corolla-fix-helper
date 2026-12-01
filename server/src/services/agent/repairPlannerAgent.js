@@ -1,6 +1,6 @@
 import { config } from "../../config.js";
 import { db, withTransaction } from "../../database.js";
-import { createSourceGuard, SOURCES_CHANGED_MESSAGE } from "../documentArchiveService.js";
+import { createSourceGuard, SOURCES_CHANGED_MESSAGE, SourcesChangedError } from "../documentArchiveService.js";
 import { retrieveRelevantChunks } from "../chunkRetrievalService.js";
 import {
   DEFEAT_REFUSAL_MESSAGE,
@@ -375,6 +375,12 @@ export async function runRepairPlannerAgent(request, options = {}) {
           try {
             result = await executor(toolCall.arguments || {});
           } catch (error) {
+            // A changed source invalidates the whole run, not one tool call:
+            // hand it to the run-level handler now, so no further search (or
+            // paid rerank) runs and the owner sees the source-change message.
+            if (error instanceof SourcesChangedError) {
+              throw error;
+            }
             result = {
               error: `Tool execution failed: ${error.message || error}`,
             };

@@ -817,3 +817,61 @@ test("Repair Planner with reranking: a pool document archived during a search's 
   assert.equal(result.reason, "sources_changed");
   assert.equal(turns, 1, "no model call after a ranking was invalidated");
 });
+
+// --- Review of 4accb85: a source change inside a planner tool ends the run at once --
+
+function rerankingRetrieve(targetVector, onRerank) {
+  return (question, options) =>
+    retrieveRelevantChunks(question, {
+      ...options,
+      createQueryEmbedding: async () => targetVector,
+      rerankEnabled: true,
+      rerankCandidateLimit: 50,
+      rerank: async (_question, pool) => {
+        onRerank(pool);
+        return pool;
+      },
+    });
+}
+
+test("Repair Planner: a source change caught by one search stops the run before a second search in the same turn", async () => {
+  const { targetVector } = seedPair();
+  let reranks = 0;
+  const result = await runRepairPlannerAgent(
+    { brief: "Replace the front brake pads.", skillLevel: "beginner" },
+    {
+      streamTurn: async function* () {
+        yield { type: "function_call", callId: "search_a", name: "search_repair_docs", arguments: { taskId: 1, query: QUESTION } };
+        yield { type: "function_call", callId: "search_b", name: "search_repair_docs", arguments: { taskId: 1, query: `${QUESTION} pads` } };
+      },
+      retrieve: rerankingRetrieve(targetVector, (pool) => {
+        reranks += 1;
+        if (reranks === 1) fromAnotherProcess("archive", pool[pool.length - 1].documentId);
+      }),
+      isAiConfigured: true,
+      planRuns: recordingPlanRuns(),
+    }
+  );
+  assert.equal(result.reason, "sources_changed");
+  assert.equal(reranks, 1, "the second search (and its paid rerank) must not run");
+});
+
+test("Repair Planner: a source change on the final allowed turn is reported as a source change, not a turn limit", async () => {
+  const { targetVector } = seedPair();
+  const events = [];
+  const result = await runRepairPlannerAgent(
+    { brief: "Replace the front brake pads.", skillLevel: "beginner" },
+    {
+      maxTurns: 1,
+      streamTurn: async function* () {
+        yield { type: "function_call", callId: "search_last", name: "search_repair_docs", arguments: { taskId: 1, query: QUESTION } };
+      },
+      retrieve: rerankingRetrieve(targetVector, (pool) => fromAnotherProcess("archive", pool[pool.length - 1].documentId)),
+      isAiConfigured: true,
+      emit: (event) => events.push(event),
+      planRuns: recordingPlanRuns(),
+    }
+  );
+  assert.equal(result.reason, "sources_changed");
+  assert.equal(events.find((event) => event.type === "error").message, SOURCES_CHANGED_MESSAGE);
+});
