@@ -26,12 +26,21 @@
 // every function takes the database handle, so the CLI's dry run can call it on
 // a read-only connection.
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 export const ACTIVE_DOCUMENT_SQL = "documents.archived_at IS NULL";
 export const ARCHIVE_ACTIONS = Object.freeze(["archive", "restore"]);
 
 const BATCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+// One archive or restore run. A batch is a label the owner chooses and may
+// reuse; an operation id is minted per run, so Undo can name exactly one run.
+const OPERATION_PATTERN = /^op-\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+
+/** @param {Date} [date] */
+export function createOperationId(date = new Date()) {
+  const stamp = date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  return `op-${stamp}-${randomBytes(4).toString("hex")}`;
+}
 const REASON_MAX_LENGTH = 500;
 
 /**
@@ -98,6 +107,79 @@ export function getLibraryGeneration(database) {
   return Number(database.prepare("SELECT COALESCE(MAX(id), 0) AS generation FROM document_archive_log").get().generation);
 }
 
+// --- Consistency boundary for requests that wait on a model -------------------
+//
+// Retrieval filters on ACTIVE_DOCUMENT_SQL, but Ask, the planner, and procedure
+// suggestions then WAIT (query embedding, rerank, the model itself), and the
+// CLI may archive a document from another process during that wait. The rule:
+//
+//   - Retrieval re-reads the active set after each wait, so what it returns is
+//     the active library as of its last synchronous step (chunkRetrievalService).
+//   - A feature that showed passages to a model checks EVERY document it showed,
+//     cited or not, after the model returns and before it verifies, scores, saves,
+//     or sends anything (assertSourcesActive). One archived source discards the
+//     whole result: dropping only its citation would keep its influence on the
+//     text. The owner is asked to try again; nothing re-calls the model.
+//
+// The check reads the database, not a cache, so an archive committed by any
+// process before the check is seen. One committed after it is treated like an
+// archive made after the answer was delivered: archiving never recalls an answer
+// already shown.
+
+export const SOURCES_ARCHIVED_MESSAGE =
+  "A document this answer was based on was archived while the answer was being prepared, so the answer was discarded. Please try again.";
+
+export class ArchivedSourcesError extends Error {
+  /** @param {number[]} documentIds */
+  constructor(documentIds) {
+    super(SOURCES_ARCHIVED_MESSAGE);
+    this.name = "ArchivedSourcesError";
+    this.code = "sources_archived";
+    this.status = 409;
+    this.documentIds = documentIds;
+  }
+}
+
+/**
+ * The given document ids that are archived right now, ascending. Ids with no
+ * row are not reported (they were never this library's documents, as in tests
+ * that inject passages). A pre-009 database archives nothing.
+ *
+ * @param {{ prepare: Function }} database
+ * @param {Iterable<unknown>} documentIds
+ * @returns {number[]}
+ */
+export function findArchivedDocumentIds(database, documentIds) {
+  const ids = [...new Set([...(documentIds || [])].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+
+  if (!ids.length || !hasArchiveSupport(database)) {
+    return [];
+  }
+
+  return database
+    .prepare(`SELECT id FROM documents WHERE archived_at IS NOT NULL AND id IN (${ids.map(() => "?").join(", ")}) ORDER BY id`)
+    .all(...ids)
+    .map((row) => Number(row.id));
+}
+
+/**
+ * Throw ArchivedSourcesError if any passage shown to a model belongs to a
+ * document that is archived now.
+ *
+ * @param {{ prepare: Function }} database
+ * @param {Array<{ documentId?: unknown } | null | undefined>} passages
+ */
+export function assertSourcesActive(database, passages) {
+  const archived = findArchivedDocumentIds(
+    database,
+    (Array.isArray(passages) ? passages : []).map((passage) => passage?.documentId)
+  );
+
+  if (archived.length) {
+    throw new ArchivedSourcesError(archived);
+  }
+}
+
 // The chunk columns that ARE the evidence: identity, position, text, and the
 // embedding with its version. The N5 scope columns are left out on purpose:
 // they are derived from the text and a backfill under a newer tagger may
@@ -158,6 +240,18 @@ function normalizeIds(documentIds) {
   return ids;
 }
 
+function validateOperation(operation) {
+  if (operation === undefined || operation === null || operation === "") {
+    return null;
+  }
+
+  if (typeof operation !== "string" || !OPERATION_PATTERN.test(operation)) {
+    throw new TypeError(`${JSON.stringify(operation)} is not an archive operation id (op-YYYYMMDDTHHMMSSZ-xxxxxxxx).`);
+  }
+
+  return operation;
+}
+
 function validateBatch(batch) {
   if (batch === undefined || batch === null || batch === "") {
     return null;
@@ -176,19 +270,54 @@ function validateBatch(batch) {
  * What an archive or restore WOULD do. Writes nothing. Each row's status is
  * `archive` / `already_archived` / `restore` / `not_archived` / `missing`.
  *
+ * A restore names its documents one of three ways, and only one:
+ *   - `documentIds`: exactly these;
+ *   - `operation`: exactly the documents that run archived and that are still
+ *     archived BY it (a document a later run archived again is left alone);
+ *     this is what a printed Undo uses;
+ *   - `batch`: every document now archived under that label, whichever run
+ *     archived it; the deliberate whole-batch restore.
+ *
  * @param {import("node:sqlite").DatabaseSync} database
- * @param {{ action: string, documentIds?: Array<number|string>, batch?: string|null, reason?: string|null }} request
+ * @param {{ action: string, documentIds?: Array<number|string>, batch?: string|null, operation?: string|null, reason?: string|null }} request
  */
-export function planArchiveChange(database, { action, documentIds, batch = null, reason = null } = /** @type {any} */ ({})) {
+export function planArchiveChange(
+  database,
+  { action, documentIds, batch = null, operation = null, reason = null } = /** @type {any} */ ({})
+) {
   if (!ARCHIVE_ACTIONS.includes(action)) {
     throw new TypeError(`Unknown action ${JSON.stringify(action)}. Use "archive" or "restore".`);
   }
 
   const safeBatch = validateBatch(batch);
+  const safeOperation = validateOperation(operation);
   let ids = normalizeIds(documentIds);
   const supported = hasArchiveSupport(database);
 
-  if (!ids.length && action === "restore" && safeBatch) {
+  if (safeOperation && action !== "restore") {
+    throw new TypeError("An operation id selects documents to RESTORE; archive takes document ids.");
+  }
+
+  if (action === "restore" && [ids.length > 0, Boolean(safeOperation), Boolean(safeBatch)].filter(Boolean).length > 1) {
+    throw new TypeError("Restore takes document ids, an operation, or a batch: one of them, not several.");
+  }
+
+  if (action === "restore" && safeOperation) {
+    ids = supported
+      ? database
+          .prepare(
+            `SELECT log.document_id AS id
+             FROM document_archive_log AS log
+             JOIN documents ON documents.id = log.document_id
+             WHERE log.operation_id = ? AND log.action = 'archive' AND documents.archived_at IS NOT NULL
+               AND log.id = (SELECT MAX(latest.id) FROM document_archive_log AS latest
+                             WHERE latest.document_id = log.document_id AND latest.action = 'archive')
+             ORDER BY log.document_id`
+          )
+          .all(safeOperation)
+          .map((row) => Number(row.id))
+      : [];
+  } else if (!ids.length && action === "restore" && safeBatch) {
     ids = supported
       ? database
           .prepare("SELECT id FROM documents WHERE archive_batch = ? AND archived_at IS NOT NULL ORDER BY id")
@@ -199,7 +328,7 @@ export function planArchiveChange(database, { action, documentIds, batch = null,
     throw new TypeError(
       action === "archive"
         ? "Archive needs document ids (a batch name only labels them)."
-        : "Restore needs document ids or a batch."
+        : "Restore needs document ids, an operation, or a batch."
     );
   }
 
@@ -238,6 +367,8 @@ export function planArchiveChange(database, { action, documentIds, batch = null,
   return {
     action,
     batch: safeBatch,
+    operation: safeOperation,
+    operationId: /** @type {string | null} */ (null),
     reason: typeof reason === "string" && reason.trim() ? reason.trim() : null,
     applied: false,
     migrationPending: !supported,
@@ -259,11 +390,26 @@ export function planArchiveChange(database, { action, documentIds, batch = null,
  *   batch?: string|null,
  *   reason?: string|null,
  *   source: string,
+ *   operation?: string|null,
  *   withTransaction: <T>(fn: () => T) => T,
  *   now?: () => Date,
+ *   newOperationId?: (date: Date) => string,
  * }} request
  */
-export function applyArchiveChange(database, { action, documentIds, batch = null, reason = null, source, withTransaction, now = () => new Date() }) {
+export function applyArchiveChange(
+  database,
+  {
+    action,
+    documentIds,
+    batch = null,
+    operation = null,
+    reason = null,
+    source,
+    withTransaction,
+    now = () => new Date(),
+    newOperationId = createOperationId,
+  }
+) {
   const trimmedReason = typeof reason === "string" ? reason.trim() : "";
 
   if (action === "archive" && !trimmedReason) {
@@ -288,14 +434,16 @@ export function applyArchiveChange(database, { action, documentIds, batch = null
 
   return withTransaction(() => {
     // Planned inside the transaction, so what is checked is what is written.
-    const plan = planArchiveChange(database, { action, documentIds, batch, reason: trimmedReason || null });
+    const plan = planArchiveChange(database, { action, documentIds, batch, operation, reason: trimmedReason || null });
     const missing = plan.rows.filter((row) => row.status === "missing").map((row) => row.documentId);
 
     if (missing.length) {
       throw new Error(`Document ${missing.join(", ")} not found; nothing was changed.`);
     }
 
-    const archivedAt = now().toISOString();
+    const changedAt = now();
+    const archivedAt = changedAt.toISOString();
+    const operationId = newOperationId(changedAt);
     const archiveRow = database.prepare(
       "UPDATE documents SET archived_at = ?, archived_reason = ?, archive_batch = ? WHERE id = ? AND archived_at IS NULL"
     );
@@ -306,8 +454,8 @@ export function applyArchiveChange(database, { action, documentIds, batch = null
       "SELECT chunk_digest FROM document_archive_log WHERE document_id = ? AND action = 'archive' ORDER BY id DESC LIMIT 1"
     );
     const insertLog = database.prepare(`
-      INSERT INTO document_archive_log (document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO document_archive_log (document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, operation_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const row of plan.rows) {
@@ -334,11 +482,13 @@ export function applyArchiveChange(database, { action, documentIds, batch = null
         count,
         digest,
         row.fileMd5,
+        operationId,
         archivedAt
       );
     }
 
-    return { ...plan, applied: true };
+    const changed = plan.rows.some((row) => row.status === "archive" || row.status === "restore");
+    return { ...plan, applied: true, operationId: changed ? operationId : null };
   });
 }
 
@@ -346,9 +496,9 @@ export function applyArchiveChange(database, { action, documentIds, batch = null
  * The audit log, newest last.
  *
  * @param {import("node:sqlite").DatabaseSync} database
- * @param {{ documentId?: number, batch?: string, limit?: number }} [filters]
+ * @param {{ documentId?: number, batch?: string, operation?: string, limit?: number }} [filters]
  */
-export function listArchiveLog(database, { documentId, batch, limit = 1000 } = {}) {
+export function listArchiveLog(database, { documentId, batch, operation, limit = 1000 } = {}) {
   if (!hasArchiveLog(database)) {
     return [];
   }
@@ -366,8 +516,13 @@ export function listArchiveLog(database, { documentId, batch, limit = 1000 } = {
     params.push(validateBatch(batch));
   }
 
+  if (operation) {
+    clauses.push("operation_id = ?");
+    params.push(validateOperation(operation));
+  }
+
   const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100000) : 1000;
-  const columns = "id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, created_at";
+  const columns = "id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, operation_id, created_at";
   const rows = database
     .prepare(
       `SELECT ${columns} FROM (
@@ -387,6 +542,7 @@ export function listArchiveLog(database, { documentId, batch, limit = 1000 } = {
     chunkCount: Number(row.chunk_count),
     chunkDigest: row.chunk_digest,
     fileMd5: row.file_md5,
+    operationId: row.operation_id,
     createdAt: row.created_at,
   }));
 }

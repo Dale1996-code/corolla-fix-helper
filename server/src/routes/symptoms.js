@@ -345,7 +345,8 @@ export function createSymptomsRouter({
         citations: result.citations,
       });
     } catch (error) {
-      response.status(500).json({
+      // 409 when a source was archived while the model ranked (retry message).
+      response.status(error.status || 500).json({
         error: error.message || "Could not suggest procedures.",
       });
     }

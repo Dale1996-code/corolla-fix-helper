@@ -11,6 +11,8 @@ import {
   isSafetySystemDefeatRequest,
 } from "./defeatRequestClassifier.js";
 import { isDocumentFileAvailable } from "./documentService.js";
+import { db } from "../database.js";
+import { assertSourcesActive } from "./documentArchiveService.js";
 import {
   createRedactedOpenAiHttpError,
   parseCompleteOpenAiOutputText,
@@ -900,6 +902,11 @@ export async function askQuestionUsingDocuments(
     });
     answerMs = performance.now() - evidenceStart;
 
+    // Every passage the model was shown, cited or not, must still be in the
+    // active library: an archive during the model call discards the answer
+    // (documentArchiveService.js, "Consistency boundary").
+    assertSourcesActive(db, chunks);
+
     // Server-side verification: every quote must really be in the chunk it
     // names, and every unit-bearing number must be present in that quote.
     const verified = verifyEvidence(raw, chunks);
@@ -954,6 +961,7 @@ export async function askQuestionUsingDocuments(
     image,
   });
   answerMs = performance.now() - answerStart;
+  assertSourcesActive(db, chunks);
 
   if (!answerText || isNotFoundAnswer(answerText)) {
     return finalize({

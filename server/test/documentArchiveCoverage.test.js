@@ -54,6 +54,29 @@ const CHUNK_READERS = {
   "scripts/diagnoseZeroChunkDocuments.js": "read-only diagnostic of stored text",
 };
 
+// Readers that look chunks up ONLY by chunk id, to annotate chunks something
+// else (archive-aware retrieval) already selected. They cannot choose
+// evidence, so they need no archive filter -- and the test below holds them to
+// that: every chunk query in such a file must be exactly
+// "SELECT <columns> FROM document_chunks WHERE id IN (...)" or "... WHERE id = ?",
+// with no join, no other condition, and no other way in. Empty on main. N5 P3
+// (#210)'s services/chunkEntryScopeService.js belongs here once it is rebased
+// onto main (docs/library-archive.md, "N5 integration"); listing it in
+// CHUNK_READERS instead would skip the shape check.
+const CHUNK_ID_READERS = {};
+
+// One whole query against document_chunks keyed only by chunk id: a template
+// literal or a quoted string, plain column names, one id condition.
+const ID_ONLY_QUERY =
+  /([`"'])\s*SELECT\s+[\w\s,.]+?\s+FROM\s+document_chunks\s+WHERE\s+(?:document_chunks\.)?id\s+(?:IN\s*\(\$\{[^}`]*\}\)|=\s*\?)\s*\1/gi;
+
+/** True when every read of document_chunks in `source` is an id-only lookup. */
+function readsChunksOnlyById(source) {
+  const reads = source.match(/from\s+document_chunks\b/gi) || [];
+  const idOnly = source.match(ID_ONLY_QUERY) || [];
+  return reads.length > 0 && idOnly.length === reads.length;
+}
+
 function listSources(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
@@ -67,7 +90,40 @@ test("every source file that reads document_chunks is a known, justified reader"
     .filter((file) => /from\s+document_chunks/i.test(fs.readFileSync(file, "utf8")))
     .map((file) => path.relative(srcRoot, file).split(path.sep).join("/"))
     .sort();
-  assert.deepEqual(readers, Object.keys(CHUNK_READERS).sort(), "add the new reader to CHUNK_READERS, filtered if it selects evidence");
+  assert.deepEqual(
+    readers,
+    [...Object.keys(CHUNK_READERS), ...Object.keys(CHUNK_ID_READERS)].sort(),
+    "add the new reader to CHUNK_READERS (filtered if it selects evidence), or to CHUNK_ID_READERS if it only " +
+      "annotates chunks retrieval already returned (see docs/library-archive.md, N5 integration)"
+  );
+});
+
+test("a chunk-id reader reads document_chunks by chunk id and nothing else", () => {
+  for (const file of Object.keys(CHUNK_ID_READERS)) {
+    assert.ok(!Object.hasOwn(CHUNK_READERS, file), `${file} is listed twice`);
+    assert.ok(readsChunksOnlyById(fs.readFileSync(path.join(srcRoot, file), "utf8")), `${file}: a chunk query is not an id-only lookup`);
+  }
+});
+
+test("the id-only shape check accepts an id lookup and rejects every way of selecting chunks", () => {
+  // N5 P3 (#210, 6c787be)'s query, verbatim: the integration case.
+  const n5ScopeReader =
+    'db.prepare(`SELECT id, scope_at_start, scope_version FROM document_chunks WHERE id IN (${ids.map(() => "?").join(", ")})`).all(...ids)';
+  assert.ok(readsChunksOnlyById(n5ScopeReader));
+  assert.ok(readsChunksOnlyById('db.prepare("SELECT chunk_text FROM document_chunks WHERE id = ?").get(id)'));
+
+  const selecting = {
+    "by document": 'db.prepare("SELECT id FROM document_chunks WHERE document_id = ?")',
+    "a scan": 'db.prepare("SELECT id, chunk_text FROM document_chunks")',
+    "a join": "db.prepare(`SELECT id FROM document_chunks JOIN documents ON documents.id = document_chunks.document_id WHERE id = ?`)",
+    "an extra condition": 'db.prepare("SELECT id FROM document_chunks WHERE id = ? OR document_id = ?")',
+    "a widened IN": "db.prepare(`SELECT id FROM document_chunks WHERE id IN (${ids}) OR 1 = 1`)",
+    "a subquery": "db.prepare(`SELECT id FROM document_chunks WHERE id IN (SELECT id FROM document_chunks)`)",
+    "one good, one scan": `${n5ScopeReader}; db.prepare("SELECT id FROM document_chunks")`,
+  };
+  for (const [name, source] of Object.entries(selecting)) {
+    assert.equal(readsChunksOnlyById(source), false, `${name} must not pass as an id-only reader`);
+  }
 });
 
 test("every retrieval query that joins chunks to documents applies ACTIVE_DOCUMENT_SQL", () => {

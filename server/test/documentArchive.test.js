@@ -333,7 +333,7 @@ test("archive requires a reason, and refuses an unknown action or a bad batch na
   assert.throws(() => archive.applyArchiveChange(db, { action: "archive", documentIds: [id], source: "test", withTransaction }), /reason/i);
   assert.throws(() => archive.planArchiveChange(db, { action: "delete", documentIds: [id] }), /action/i);
   assert.throws(() => archive.planArchiveChange(db, { action: "archive", documentIds: [id], batch: "bad name; DROP" }), /batch/i);
-  assert.throws(() => archive.planArchiveChange(db, { action: "restore" }), /document ids or a batch/i);
+  assert.throws(() => archive.planArchiveChange(db, { action: "restore" }), /document ids, an operation, or a batch/i);
 });
 
 test("the library generation moves on every archive or restore and on nothing else", () => {

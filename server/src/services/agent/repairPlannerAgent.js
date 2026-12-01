@@ -1,4 +1,6 @@
 import { config } from "../../config.js";
+import { db } from "../../database.js";
+import { assertSourcesActive, SOURCES_ARCHIVED_MESSAGE } from "../documentArchiveService.js";
 import { retrieveRelevantChunks } from "../chunkRetrievalService.js";
 import {
   DEFEAT_REFUSAL_MESSAGE,
@@ -60,6 +62,7 @@ export const PLANNER_FAILURE_MESSAGES = {
   missing_terminal_event: "The AI model's response ended unexpectedly. Please try again.",
   malformed_tool_arguments: "The AI model sent an unreadable tool request. Please try again.",
   defeat_request: DEFEAT_REFUSAL_MESSAGE,
+  sources_archived: SOURCES_ARCHIVED_MESSAGE,
 };
 
 /**
@@ -302,6 +305,11 @@ export async function runRepairPlannerAgent(request, options = {}) {
 
       turnSpan.end({ toolCalls: pendingToolCalls.length, skippedToolCalls: skippedCalls.length });
 
+      // The model has now been shaped by every source registered so far. If
+      // one was archived while it thought, stop here: no finalizer is judged
+      // and no further (paid) turn is spent. See documentArchiveService.js.
+      assertSourcesActive(db, sources.list());
+
       if (!pendingToolCalls.length) {
         // The model stopped calling tools without submitting a finalizer.
         modelStoppedCallingTools = true;
@@ -420,6 +428,11 @@ export async function runRepairPlannerAgent(request, options = {}) {
       );
     }
 
+    // Final check, after the last wait (a tool may have run after the
+    // finalizer). From here to `done` is synchronous: readiness, the plan run,
+    // and the checklist draft are built only from sources still active.
+    assertSourcesActive(db, sources.list());
+
     // Every artifact the owner sees is rebuilt here from validated data. The
     // readiness the model saw mid-run had no requirement groups; this is the
     // authoritative copy, and the only one that reaches the browser.
@@ -509,6 +522,10 @@ export async function runRepairPlannerAgent(request, options = {}) {
     // an incomplete run from a completed one. No artifacts are returned.
     if (error?.code && error?.reason) {
       return failRun(error.code, error.reason);
+    }
+
+    if (error?.code === "sources_archived") {
+      return failRun("planner_sources_changed", "sources_archived");
     }
 
     emit({ type: "error", message: error.message || "The Repair Planner failed." });

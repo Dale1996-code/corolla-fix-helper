@@ -18,6 +18,8 @@ import {
   tokenizeQuestion,
 } from "./chunkRetrievalService.js";
 import { postToOpenAiResponses } from "./aiAnswerService.js";
+import { db } from "../database.js";
+import { assertSourcesActive } from "./documentArchiveService.js";
 import {
   createRedactedOpenAiHttpError,
   parseCompleteOpenAiOutputText,
@@ -398,6 +400,7 @@ export async function suggestProceduresForSymptom(
   }
 
   let rawText;
+  let modelFailed = false;
 
   try {
     rawText = await generateSuggestions({
@@ -406,6 +409,15 @@ export async function suggestProceduresForSymptom(
       candidates: safeCandidates,
     });
   } catch {
+    modelFailed = true;
+  }
+
+  // The model call is a wait: if a document it was shown was archived during
+  // it, neither the model's ranking nor the fallback (which cites the same
+  // chunks) may be served. See documentArchiveService.js, "Consistency boundary".
+  assertSourcesActive(db, chunks);
+
+  if (modelFailed) {
     return fallback();
   }
 

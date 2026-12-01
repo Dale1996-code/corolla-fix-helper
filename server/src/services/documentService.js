@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
@@ -957,16 +957,82 @@ export class DuplicateDocumentError extends Error {
 }
 
 /**
- * The document that already holds these exact bytes (active or archived), or
- * undefined.
+ * Older documents with no stored fingerprint whose PDF has these bytes.
+ *
+ * Migration 007 could record `file_md5` (unique) on only ONE of two older
+ * uploads with identical bytes; the other kept NULL. Once the one holding the
+ * fingerprint is deleted, a lookup by `file_md5` alone no longer sees the
+ * other, archived or not (Codex review of PR #211, finding 4). These rows are
+ * few (7 in the owner's library) and their number only shrinks, since every
+ * new document records its fingerprint. Their files are compared by size
+ * first, so a file is read only when its size matches. Nothing is written: an
+ * archived row stays byte-identical. A missing or unreadable file is skipped.
  *
  * @param {string} fileMd5
+ * @param {number | undefined} byteLength
+ * @returns {Array<{ id: number, title: string, archived_at: string | null }>}
+ */
+function findUnfingerprintedDocumentsWithBytes(fileMd5, byteLength) {
+  const rows = db
+    .prepare(
+      "SELECT id, title, archived_at, stored_filename, file_path FROM documents WHERE file_md5 IS NULL OR TRIM(file_md5) = '' ORDER BY id"
+    )
+    .all();
+  const matches = [];
+
+  for (const row of rows) {
+    // Basename only, as everywhere else, so a stored value cannot reach outside
+    // the uploads folder.
+    const fileName = path.basename(String(row.stored_filename || row.file_path || ""));
+
+    if (!fileName) {
+      continue;
+    }
+
+    const filePath = path.join(config.uploadsDir, fileName);
+
+    try {
+      if (Number.isInteger(byteLength) && statSync(filePath).size !== byteLength) {
+        continue;
+      }
+
+      if (md5Hex(readFileSync(filePath)) === fileMd5) {
+        matches.push({
+          id: Number(row.id),
+          title: String(row.title),
+          archived_at: typeof row.archived_at === "string" ? row.archived_at : null,
+        });
+      }
+    } catch {
+      // A legacy row whose file is gone cannot hold these bytes.
+    }
+  }
+
+  return matches;
+}
+
+/**
+ * The document that already holds these exact bytes (active or archived), or
+ * undefined. Looks at `file_md5` first; when nothing active holds it there, it
+ * also checks the older documents that have no fingerprint (see above). An
+ * active match is preferred, so the 409 says "already uploaded" rather than
+ * "restore it" when an active copy exists.
+ *
+ * @param {string} fileMd5
+ * @param {number} [byteLength] the file's size, to skip reading files that cannot match
  * @returns {{ id: number, title: string, archived_at: string | null } | undefined}
  */
-export function findDocumentByFileMd5(fileMd5) {
-  return /** @type {{ id: number, title: string, archived_at: string | null } | undefined} */ (
+export function findDocumentByFileMd5(fileMd5, byteLength) {
+  const byFingerprint = /** @type {{ id: number, title: string, archived_at: string | null } | undefined} */ (
     db.prepare("SELECT id, title, archived_at FROM documents WHERE file_md5 = ? LIMIT 1").get(fileMd5)
   );
+
+  if (byFingerprint && !byFingerprint.archived_at) {
+    return byFingerprint;
+  }
+
+  const unfingerprinted = findUnfingerprintedDocumentsWithBytes(fileMd5, byteLength);
+  return unfingerprinted.find((document) => !document.archived_at) || byFingerprint || unfingerprinted[0];
 }
 
 // Persist an uploaded PDF: derive its stored path, write the file, extract its
@@ -1003,7 +1069,7 @@ export async function createDocument({
       : mimetype || "application/octet-stream";
   const title = titleInput || deriveTitleFromFilename(originalFilename);
   const fileMd5 = md5Hex(fileBuffer);
-  const existingDocument = findDocumentByFileMd5(fileMd5);
+  const existingDocument = findDocumentByFileMd5(fileMd5, fileBuffer.length);
 
   if (existingDocument) {
     throw new DuplicateDocumentError(existingDocument);
@@ -1087,7 +1153,7 @@ export async function createDocument({
 
     // Another upload of the same bytes committed while this one was extracting.
     const racedDocument =
-      error?.errcode === SQLITE_CONSTRAINT_UNIQUE ? findDocumentByFileMd5(fileMd5) : undefined;
+      error?.errcode === SQLITE_CONSTRAINT_UNIQUE ? findDocumentByFileMd5(fileMd5, fileBuffer.length) : undefined;
 
     if (racedDocument) {
       throw new DuplicateDocumentError(racedDocument);

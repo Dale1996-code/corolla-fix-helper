@@ -656,7 +656,9 @@ function addDocumentChunkApplicabilityScope() {
 // so restore is exact. All three columns are nullable with no default: every
 // existing document reads as active after the upgrade, and nothing else is
 // touched. The log records every archive and restore. It deliberately has no
-// foreign key, so the audit trail outlives a later permanent delete. Its
+// foreign key, so the audit trail outlives a later permanent delete. Every
+// archive or restore run gets its own operation_id, so an Undo can reverse
+// exactly one run even when runs share a batch label. Its
 // largest id doubles as the library generation the embedding cache is keyed on
 // (services/documentArchiveService.js).
 function addDocumentArchive() {
@@ -674,11 +676,15 @@ function addDocumentArchive() {
       chunk_count INTEGER NOT NULL,
       chunk_digest TEXT NOT NULL,
       file_md5 TEXT,
+      operation_id TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
     CREATE INDEX IF NOT EXISTS idx_document_archive_log_document
       ON document_archive_log (document_id, id);
+
+    CREATE INDEX IF NOT EXISTS idx_document_archive_log_operation
+      ON document_archive_log (operation_id);
   `);
 }
 
@@ -930,14 +936,24 @@ function hasMigrationRun(name) {
  * insert share one transaction, so a failure rolls back without recording a
  * half-applied migration.
  */
-function runMigration(name, migrate) {
+function runMigration(name, migrate, beforeMigration) {
   if (hasMigrationRun(name)) {
     return;
   }
 
+  beforeMigration?.(name);
   db.exec("BEGIN IMMEDIATE TRANSACTION");
 
   try {
+    // Check again now that this connection holds the write lock: another
+    // process (the app starting while a CLI --apply initializes, or the other
+    // way round) may have applied this migration since the unlocked check
+    // above. The unlocked check stays as the cheap common path.
+    if (hasMigrationRun(name)) {
+      db.exec("COMMIT");
+      return;
+    }
+
     migrate();
     db.prepare("INSERT INTO schema_migrations (name) VALUES (?)").run(name);
     db.exec("COMMIT");
@@ -947,17 +963,23 @@ function runMigration(name, migrate) {
   }
 }
 
-export function initializeDatabase() {
+/**
+ * @param {{ beforeMigration?: (name: string) => void }} [options]
+ *   beforeMigration: a test-only synchronization point, called for a pending
+ *   migration after the unlocked "already applied?" check and before the write
+ *   lock is taken -- the window in which another process can migrate first.
+ */
+export function initializeDatabase({ beforeMigration } = {}) {
   ensureSchemaMigrationsTable();
-  runMigration("001_initial_schema", createTables);
-  runMigration("002_repair_checklists", createRepairChecklistsTables);
-  runMigration("003_link_and_sort_indexes", createLinkAndSortIndexes);
-  runMigration("004_repair_history", createRepairHistoryTables);
-  runMigration("005_repair_checklist_provenance", createRepairChecklistProvenance);
-  runMigration("006_vehicle_applicability_profile", addVehicleApplicabilityProfile);
-  runMigration("007_backfill_upload_file_md5", backfillUploadedDocumentMd5);
-  runMigration("008_document_chunk_applicability_scope", addDocumentChunkApplicabilityScope);
-  runMigration("009_document_archive", addDocumentArchive);
+  runMigration("001_initial_schema", createTables, beforeMigration);
+  runMigration("002_repair_checklists", createRepairChecklistsTables, beforeMigration);
+  runMigration("003_link_and_sort_indexes", createLinkAndSortIndexes, beforeMigration);
+  runMigration("004_repair_history", createRepairHistoryTables, beforeMigration);
+  runMigration("005_repair_checklist_provenance", createRepairChecklistProvenance, beforeMigration);
+  runMigration("006_vehicle_applicability_profile", addVehicleApplicabilityProfile, beforeMigration);
+  runMigration("007_backfill_upload_file_md5", backfillUploadedDocumentMd5, beforeMigration);
+  runMigration("008_document_chunk_applicability_scope", addDocumentChunkApplicabilityScope, beforeMigration);
+  runMigration("009_document_archive", addDocumentArchive, beforeMigration);
 
   ensureAppSettingsRecord();
   seedVehicle();

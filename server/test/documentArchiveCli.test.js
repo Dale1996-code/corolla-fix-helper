@@ -135,7 +135,9 @@ test("a plan naming a missing document fails whole and writes nothing", () => {
   fs.writeFileSync(badPlan, `id\n${gamma}\n987654\n`);
   const result = run(["--archive", "--apply", "--plan", badPlan, "--reason", "x"]);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /987654/);
+  assert.match(result.stdout, /^Library archive: REFUSED: nothing was written\.$/m);
+  assert.match(result.stdout, /^Missing \(no such document\): 987654$/m);
+  assert.match(result.stdout, /nothing was written and no migration was applied/);
   assert.equal(archivedAt(gamma), null);
 });
 
@@ -209,10 +211,20 @@ test("upgrading a pre-009 database keeps every chunk and embedding and leaves ev
   const chunksBefore = copy.prepare("SELECT id, chunk_text, embedding, embedding_version FROM document_chunks ORDER BY id").all();
   copy.close();
 
-  // --apply initializes the database the way starting the app does.
-  const result = run(["--restore", "--apply", "--document-id", String(gamma)], legacy);
+  // An --apply with nothing to change writes nothing, not even the migration.
+  const before = fs.readFileSync(legacy);
+  const noop = run(["--restore", "--apply", "--document-id", String(gamma)], legacy);
+  assert.equal(noop.status, 0, noop.stderr);
+  assert.match(noop.stdout, /found nothing to change/);
+  assert.ok(fs.readFileSync(legacy).equals(before));
+
+  // A real change initializes the database the way starting the app does,
+  // and its Undo puts every document back to active.
+  const result = run(["--archive", "--apply", "--document-id", String(gamma), "--reason", "upgrade check"], legacy);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /not archived/i);
+  assert.match(result.stdout, /Migrations applied first: 009_document_archive/);
+  const undo = run(result.stdout.match(/^Undo: npm run library:archive -- (.+)$/m)[1].trim().split(/\s+/), legacy);
+  assert.equal(undo.status, 0, undo.stderr);
 
   const upgraded = new DatabaseSync(legacy, { readOnly: true });
   try {
