@@ -234,6 +234,7 @@ this alone.
 | N7 | Stop the four pages downloading the whole library | **Done**, except two unset budgets (response time, import throughput) | Slight increase |
 | N8 | Document-health report | High — **in progress** (slice 1 done) | Slight increase |
 | N9 | Repair Planner evaluation suite | High — **in progress** (tooling and confirmed facts done, one-run pilot done; the full baseline remains) | Slight increase (test and eval code only) |
+| N10 | Vehicle-specific library cleanup (soft archive) | High — **in progress** (server and CLI in PR #211; the archive interface is deferred) | Slight increase (one migration pair, one CLI) |
 
 **N0 — Recover the zero-chunk corpus. Done, August 2026.**
 *Problem it solved:* 128 of 1,443 documents held zero `document_chunks`. A document with no
@@ -705,6 +706,23 @@ safety-critical, task in five of five briefs (spec decision D7: deferred, pinned
 whether `verified` / `ready` should require a complete procedure is spec decision D6, deferred until
 a baseline exists.
 
+**N10 — Vehicle-specific library cleanup (soft archive).**
+*Problem:* the library holds documents for other plants, other engines, and equipment the car does
+not have, plus exact duplicates. They compete with the right pages in every Ask, planner, and
+suggestion search.
+*Approach:* a reversible soft archive (`docs/library-archive.md`): an archived document leaves every
+evidence and active-library path, nothing is deleted, and restore is exact. Server side and the
+`npm run library:archive` command, PR #211.
+*Owner decision, 2026-12-01:* **the Documents-page archive interface is deferred indefinitely, until
+it becomes a practical need.** The initial cleanup uses the command. The archive and restore API
+endpoints stay, so the interface can be built later without server changes. No frontend work is
+planned for N10.
+*Order of work:*
+1. finish PR #211 (the real-library `eval:answers` gate, then a squash merge);
+2. clean up the library with the command, track by track, from the audit's plans;
+3. establish new evaluation baselines on the cleaned library;
+4. reassess **N5** against those baselines.
+
 ### The 2026-10-18 full review
 
 A full review of the repository on 18 October 2026 reproduced wrong specifications shown as
@@ -846,6 +864,7 @@ the work is speculation.
 | Live diagnostic adapter integration | Manual trouble-code records prove valuable first |
 | A vector database | Measured retrieval latency or corpus growth exceeds a written budget |
 | OpenAI Agents SDK or LangGraph | The planner grows many tools, resumable runs, or multiple human approvals |
+| A Documents-page archive interface (**N10**) | Archiving or restoring through `npm run library:archive` becomes a practical burden. The API endpoints it would use already exist |
 
 ## 5. Deliberately avoided
 

@@ -4,6 +4,7 @@ import { db } from "./database.js";
 import { config } from "./config.js";
 import { ensureAppSettingsRecord } from "./services/appSettingsService.js";
 import { md5Hex } from "./utils/fileMd5.js";
+import { ARCHIVE_LOG_EVENTS_MIGRATION } from "./services/documentArchiveService.js";
 
 // Filename of the optional demo document, stored under config.uploadsDir.
 const SEED_DOCUMENT_STORED_FILENAME = "sample-maintenance-schedule.pdf";
@@ -651,6 +652,90 @@ function addDocumentChunkApplicabilityScope() {
   ensureColumn("document_chunks", "scope_version", "TEXT");
 }
 
+// Soft archive (library cleanup). A document with `archived_at` set leaves every
+// evidence-selection path but keeps its row, chunks, embeddings, links, and PDF,
+// so restore is exact. All three columns are nullable with no default: every
+// existing document reads as active after the upgrade, and nothing else is
+// touched. The log records every archive and restore. It deliberately has no
+// foreign key, so the audit trail outlives a later permanent delete. Its
+// largest id doubles as the library generation the embedding cache is keyed on
+// (services/documentArchiveService.js).
+function addDocumentArchive() {
+  ensureColumn("documents", "archived_at", "TEXT");
+  ensureColumn("documents", "archived_reason", "TEXT");
+  ensureColumn("documents", "archive_batch", "TEXT");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS document_archive_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_id INTEGER NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('archive', 'restore')),
+      batch TEXT,
+      reason TEXT,
+      source TEXT NOT NULL,
+      chunk_count INTEGER NOT NULL,
+      chunk_digest TEXT NOT NULL,
+      file_md5 TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_document_archive_log_document
+      ON document_archive_log (document_id, id);
+  `);
+}
+
+// Migration 010: the archive log gains per-run operation ids and records
+// permanent deletes (Codex follow-up review of PR #211).
+//
+//   operation_id -- one per archive / restore / delete run, so an Undo can
+//                   reverse exactly one run even when runs share a batch label.
+//                   Rows written before 010 keep NULL: no id is invented for
+//                   history that never had one.
+//   'delete'     -- deleteDocument appends a delete event in the same
+//                   transaction as the delete, so the library generation (the
+//                   log's largest id) moves on archive, restore, AND delete, and
+//                   an AI request can tell that a source it was shown is gone.
+//
+// Widening the action CHECK means rebuilding the table. Every row is copied
+// with its id; log rows are never deleted, so the AUTOINCREMENT sequence
+// continues from the largest id and no id is reused. An operation_id the table
+// already has (databases from the unmerged revision that briefly added it to
+// 009) is kept.
+function rebuildDocumentArchiveLog() {
+  const columns = db.prepare("PRAGMA table_info(document_archive_log)").all().map((column) => column.name);
+  const operationSource = columns.includes("operation_id") ? "operation_id" : "NULL";
+
+  db.exec(`
+    CREATE TABLE document_archive_log_010 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_id INTEGER NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('archive', 'restore', 'delete')),
+      batch TEXT,
+      reason TEXT,
+      source TEXT NOT NULL,
+      chunk_count INTEGER NOT NULL,
+      chunk_digest TEXT NOT NULL,
+      file_md5 TEXT,
+      operation_id TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    INSERT INTO document_archive_log_010
+      (id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, operation_id, created_at)
+    SELECT id, document_id, action, batch, reason, source, chunk_count, chunk_digest, file_md5, ${operationSource}, created_at
+    FROM document_archive_log
+    ORDER BY id;
+
+    DROP TABLE document_archive_log;
+    ALTER TABLE document_archive_log_010 RENAME TO document_archive_log;
+
+    CREATE INDEX idx_document_archive_log_document
+      ON document_archive_log (document_id, id);
+
+    CREATE INDEX idx_document_archive_log_operation
+      ON document_archive_log (operation_id);
+  `);
+}
+
 function seedVehicle() {
   // One-vehicle workspace: only insert when no vehicle exists at all. Matching
   // on the original year/make/model/trim would insert a second hidden row once
@@ -899,14 +984,24 @@ function hasMigrationRun(name) {
  * insert share one transaction, so a failure rolls back without recording a
  * half-applied migration.
  */
-function runMigration(name, migrate) {
+function runMigration(name, migrate, beforeMigration) {
   if (hasMigrationRun(name)) {
     return;
   }
 
+  beforeMigration?.(name);
   db.exec("BEGIN IMMEDIATE TRANSACTION");
 
   try {
+    // Check again now that this connection holds the write lock: another
+    // process (the app starting while a CLI --apply initializes, or the other
+    // way round) may have applied this migration since the unlocked check
+    // above. The unlocked check stays as the cheap common path.
+    if (hasMigrationRun(name)) {
+      db.exec("COMMIT");
+      return;
+    }
+
     migrate();
     db.prepare("INSERT INTO schema_migrations (name) VALUES (?)").run(name);
     db.exec("COMMIT");
@@ -916,16 +1011,24 @@ function runMigration(name, migrate) {
   }
 }
 
-export function initializeDatabase() {
+/**
+ * @param {{ beforeMigration?: (name: string) => void }} [options]
+ *   beforeMigration: a test-only synchronization point, called for a pending
+ *   migration after the unlocked "already applied?" check and before the write
+ *   lock is taken -- the window in which another process can migrate first.
+ */
+export function initializeDatabase({ beforeMigration } = {}) {
   ensureSchemaMigrationsTable();
-  runMigration("001_initial_schema", createTables);
-  runMigration("002_repair_checklists", createRepairChecklistsTables);
-  runMigration("003_link_and_sort_indexes", createLinkAndSortIndexes);
-  runMigration("004_repair_history", createRepairHistoryTables);
-  runMigration("005_repair_checklist_provenance", createRepairChecklistProvenance);
-  runMigration("006_vehicle_applicability_profile", addVehicleApplicabilityProfile);
-  runMigration("007_backfill_upload_file_md5", backfillUploadedDocumentMd5);
-  runMigration("008_document_chunk_applicability_scope", addDocumentChunkApplicabilityScope);
+  runMigration("001_initial_schema", createTables, beforeMigration);
+  runMigration("002_repair_checklists", createRepairChecklistsTables, beforeMigration);
+  runMigration("003_link_and_sort_indexes", createLinkAndSortIndexes, beforeMigration);
+  runMigration("004_repair_history", createRepairHistoryTables, beforeMigration);
+  runMigration("005_repair_checklist_provenance", createRepairChecklistProvenance, beforeMigration);
+  runMigration("006_vehicle_applicability_profile", addVehicleApplicabilityProfile, beforeMigration);
+  runMigration("007_backfill_upload_file_md5", backfillUploadedDocumentMd5, beforeMigration);
+  runMigration("008_document_chunk_applicability_scope", addDocumentChunkApplicabilityScope, beforeMigration);
+  runMigration("009_document_archive", addDocumentArchive, beforeMigration);
+  runMigration(ARCHIVE_LOG_EVENTS_MIGRATION, rebuildDocumentArchiveLog, beforeMigration);
 
   ensureAppSettingsRecord();
   seedVehicle();

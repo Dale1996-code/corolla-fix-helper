@@ -2,6 +2,8 @@ import { Router } from "express";
 import { deleteAttachmentsForEntity } from "../services/attachmentService.js";
 import { setSymptomProcedures } from "../services/symptomProcedureService.js";
 import { suggestProceduresForSymptom } from "../services/procedureSuggestionService.js";
+import { db, withTransaction } from "../database.js";
+import { createSourceGuard } from "../services/documentArchiveService.js";
 import { getVehicleId } from "../services/vehicleService.js";
 import {
   createSymptom,
@@ -333,9 +335,11 @@ export function createSymptomsRouter({
         (procedure) => !symptom.linkedProcedureIds.includes(procedure.id)
       );
 
-      const result = await suggestProcedures(symptom, candidates);
+      const sourceGuard = createSourceGuard(db, { withTransaction });
+      const result = await suggestProcedures(symptom, candidates, { sourceGuard });
 
-      response.json({
+      // Published under the write lock (documentArchiveService.js).
+      sourceGuard.publish(() => response.json({
         symptomId,
         status: result.status,
         mode: result.mode,
@@ -343,9 +347,10 @@ export function createSymptomsRouter({
         query: result.query,
         suggestions: result.suggestions,
         citations: result.citations,
-      });
+      }));
     } catch (error) {
-      response.status(500).json({
+      // 409 when a source was archived while the model ranked (retry message).
+      response.status(error.status || 500).json({
         error: error.message || "Could not suggest procedures.",
       });
     }

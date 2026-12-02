@@ -18,6 +18,8 @@ import {
   tokenizeQuestion,
 } from "./chunkRetrievalService.js";
 import { postToOpenAiResponses } from "./aiAnswerService.js";
+import { db, withTransaction } from "../database.js";
+import { createSourceGuard } from "./documentArchiveService.js";
 import {
   createRedactedOpenAiHttpError,
   parseCompleteOpenAiOutputText,
@@ -340,6 +342,7 @@ export async function generateProcedureSuggestionsFromOpenAi({
  *   generateSuggestions?: Function,
  *   chunkLimit?: number,
  *   suggestionLimit?: number,
+ *   sourceGuard?: ReturnType<typeof createSourceGuard>,
  * }} [options]
  */
 export async function suggestProceduresForSymptom(
@@ -351,6 +354,7 @@ export async function suggestProceduresForSymptom(
     generateSuggestions = generateProcedureSuggestionsFromOpenAi,
     chunkLimit = DEFAULT_CHUNK_LIMIT,
     suggestionLimit = DEFAULT_SUGGESTION_LIMIT,
+    sourceGuard = createSourceGuard(db, { withTransaction }),
   } = {}
 ) {
   const query = buildSuggestionQuery(symptom);
@@ -369,6 +373,7 @@ export async function suggestProceduresForSymptom(
 
   // Keyword retrieval grounds both modes and needs no API key.
   const chunks = await retrieveChunks(query, { limit: chunkLimit, mode: "keyword" });
+  sourceGuard.note(chunks);
   const queryTokens = tokenizeQuestion(query);
   const citations = buildCitationsFromChunks(chunks);
 
@@ -398,6 +403,7 @@ export async function suggestProceduresForSymptom(
   }
 
   let rawText;
+  let modelFailed = false;
 
   try {
     rawText = await generateSuggestions({
@@ -406,6 +412,15 @@ export async function suggestProceduresForSymptom(
       candidates: safeCandidates,
     });
   } catch {
+    modelFailed = true;
+  }
+
+  // The model call is a wait: if a source changed during it, neither the
+  // model's ranking nor the fallback (which cites the same chunks) may be
+  // served. The route's publish() is the guarantee; this stops early.
+  sourceGuard.assertUnchanged();
+
+  if (modelFailed) {
     return fallback();
   }
 

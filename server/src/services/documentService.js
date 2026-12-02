@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
@@ -11,6 +11,7 @@ import {
 } from "./documentTagService.js";
 import { rebuildDocumentChunksFromPages } from "./documentChunkService.js";
 import { clearChunkEmbeddingCache } from "./chunkEmbeddingService.js";
+import { ACTIVE_DOCUMENT_SQL, applyArchiveChange, logDocumentDeletion } from "./documentArchiveService.js";
 import { extractPdfData } from "./pdfService.js";
 import { getVehicleId } from "./vehicleService.js";
 import {
@@ -148,24 +149,29 @@ export async function deleteDocument(document) {
   }
 
   try {
-    db.exec("BEGIN IMMEDIATE TRANSACTION");
+    // withTransaction, not a hand-rolled BEGIN/ROLLBACK: when the write lock
+    // cannot be taken (another process holds it past the busy timeout), no
+    // transaction was opened, and an unconditional ROLLBACK threw "no
+    // transaction is active" -- hiding the real error and skipping the file
+    // restore below, so the row outlived its PDF.
+    withTransaction(() => {
+      db.prepare(`
+        UPDATE notes
+        SET related_entity_type = 'none',
+            related_entity_id = NULL,
+            document_id = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE related_entity_type = 'document' AND related_entity_id = ?
+      `).run(documentId);
 
-    db.prepare(`
-      UPDATE notes
-      SET related_entity_type = 'none',
-          related_entity_id = NULL,
-          document_id = NULL,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE related_entity_type = 'document' AND related_entity_id = ?
-    `).run(documentId);
-
-    db.prepare("DELETE FROM documents WHERE id = ?").run(documentId);
-    pruneOrphanTags();
-
-    db.exec("COMMIT");
+      // A delete is a library event, like archive and restore: it moves the
+      // library generation in the same transaction, so a request that was
+      // shown this document can tell it is gone (documentArchiveService.js).
+      logDocumentDeletion(db, documentId);
+      db.prepare("DELETE FROM documents WHERE id = ?").run(documentId);
+      pruneOrphanTags();
+    });
   } catch (error) {
-    db.exec("ROLLBACK");
-
     // Restore the file we moved aside so the row and its PDF stay consistent.
     if (movedAside) {
       await fs.rename(movedAside, resolved.absoluteFilePath);
@@ -211,6 +217,11 @@ function mapDocumentRow(row, tags = []) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     vehicleLabel: `${row.year} ${row.make} ${row.model} ${row.trim}`,
+    // Soft archive: null for every active document. An archived one is still
+    // readable by id (history, provenance, its PDF) but is never evidence.
+    archivedAt: row.archived_at ?? null,
+    archivedReason: row.archived_reason ?? null,
+    archiveBatch: row.archive_batch ?? null,
   };
 }
 
@@ -239,6 +250,9 @@ function getDocumentBaseQuery() {
       documents.is_bookmarked,
       documents.created_at,
       documents.updated_at,
+      documents.archived_at,
+      documents.archived_reason,
+      documents.archive_batch,
       vehicles.year,
       vehicles.make,
       vehicles.model,
@@ -263,9 +277,19 @@ function buildDocumentListFilter({
   favorite = "",
   bookmarked = "",
   tag = "",
+  archived = "",
 } = {}) {
   const clauses = [];
   const params = [];
+
+  // The active library by default. `archived=only` lists the archived
+  // documents, `archived=all` both; any other value is the default, so a stale
+  // link can never widen the list by accident.
+  if (archived === "only") {
+    clauses.push(`NOT (${ACTIVE_DOCUMENT_SQL})`);
+  } else if (archived !== "all") {
+    clauses.push(ACTIVE_DOCUMENT_SQL);
+  }
 
   const trimmedSystem = typeof system === "string" ? system.trim() : "";
   const trimmedType = typeof documentType === "string" ? documentType.trim() : "";
@@ -624,7 +648,9 @@ export function searchDocuments({
   const trimmedQuery = query.trim();
   const loweredQuery = trimmedQuery.toLowerCase();
   const searchPattern = `%${loweredQuery}%`;
-  const whereClauses = [];
+  // Keyword search and every record picker search the active library only: an
+  // archived document can be read by id but never newly linked or cited.
+  const whereClauses = [ACTIVE_DOCUMENT_SQL];
   // Relevance params bind into the SELECT list, filter params into the WHERE
   // clause. They are kept apart so the COUNT(*) query can bind exactly the
   // filter params and nothing else — that is what keeps the reported total from
@@ -894,28 +920,124 @@ export function getDocumentMetadataRecord(documentId) {
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
 /**
+ * Archive or restore one document from the app (the route). Returns that
+ * document's change row (`archive` / `already_archived` / `restore` /
+ * `not_archived`). The embedding cache needs no explicit clear: it is keyed on
+ * the library generation, which this change moves.
+ *
+ * @param {number} documentId
+ * @param {"archive" | "restore"} action
+ * @param {string} [reason]
+ */
+export function changeDocumentArchiveState(documentId, action, reason = "") {
+  const result = applyArchiveChange(db, {
+    action,
+    documentIds: [documentId],
+    reason,
+    source: "api",
+    withTransaction,
+  });
+
+  return result.rows[0];
+}
+
+/**
  * An upload whose exact bytes are already a document (audit 1B-03). Carries the
  * existing document's id and title so the route can name it in its 409.
  */
 export class DuplicateDocumentError extends Error {
-  /** @param {{ id: number, title: string }} existingDocument */
+  /** @param {{ id: number, title: string, archived_at?: string | null }} existingDocument */
   constructor(existingDocument) {
-    super(`This PDF is already uploaded as "${existingDocument.title}".`);
+    const archived = Boolean(existingDocument.archived_at);
+    // An archived document keeps its file_md5, so the same bytes can never come
+    // back as a second, active copy. Say so, and point at restore instead.
+    super(
+      archived
+        ? `This PDF is already in the library as "${existingDocument.title}", which is archived. Restore that document instead of uploading it again.`
+        : `This PDF is already uploaded as "${existingDocument.title}".`
+    );
     this.name = "DuplicateDocumentError";
-    this.existingDocument = { id: existingDocument.id, title: existingDocument.title };
+    this.existingDocument = { id: existingDocument.id, title: existingDocument.title, archived };
   }
 }
 
 /**
- * The document that already holds these exact bytes, or undefined.
+ * Older documents with no stored fingerprint whose PDF has these bytes.
+ *
+ * Migration 007 could record `file_md5` (unique) on only ONE of two older
+ * uploads with identical bytes; the other kept NULL. Once the one holding the
+ * fingerprint is deleted, a lookup by `file_md5` alone no longer sees the
+ * other, archived or not (Codex review of PR #211, finding 4). These rows are
+ * few (7 in the owner's library) and their number only shrinks, since every
+ * new document records its fingerprint. Their files are compared by size
+ * first, so a file is read only when its size matches. Nothing is written: an
+ * archived row stays byte-identical. A missing or unreadable file is skipped.
  *
  * @param {string} fileMd5
- * @returns {{ id: number, title: string } | undefined}
+ * @param {number | undefined} byteLength
+ * @returns {Array<{ id: number, title: string, archived_at: string | null }>}
  */
-export function findDocumentByFileMd5(fileMd5) {
-  return /** @type {{ id: number, title: string } | undefined} */ (
-    db.prepare("SELECT id, title FROM documents WHERE file_md5 = ? LIMIT 1").get(fileMd5)
+function findUnfingerprintedDocumentsWithBytes(fileMd5, byteLength) {
+  const rows = db
+    .prepare(
+      "SELECT id, title, archived_at, stored_filename, file_path FROM documents WHERE file_md5 IS NULL OR TRIM(file_md5) = '' ORDER BY id"
+    )
+    .all();
+  const matches = [];
+
+  for (const row of rows) {
+    // Basename only, as everywhere else, so a stored value cannot reach outside
+    // the uploads folder.
+    const fileName = path.basename(String(row.stored_filename || row.file_path || ""));
+
+    if (!fileName) {
+      continue;
+    }
+
+    const filePath = path.join(config.uploadsDir, fileName);
+
+    try {
+      if (Number.isInteger(byteLength) && statSync(filePath).size !== byteLength) {
+        continue;
+      }
+
+      if (md5Hex(readFileSync(filePath)) === fileMd5) {
+        matches.push({
+          id: Number(row.id),
+          title: String(row.title),
+          archived_at: typeof row.archived_at === "string" ? row.archived_at : null,
+        });
+      }
+    } catch {
+      // A legacy row whose file is gone cannot hold these bytes.
+    }
+  }
+
+  return matches;
+}
+
+/**
+ * The document that already holds these exact bytes (active or archived), or
+ * undefined. Looks at `file_md5` first; when nothing active holds it there, it
+ * also checks the older documents that have no fingerprint (see above). An
+ * active match is preferred, so the 409 says "already uploaded" rather than
+ * "restore it" when an active copy exists.
+ *
+ * @param {string} fileMd5
+ * @param {number} [byteLength] the file's size, to skip reading files that cannot match
+ * @returns {{ id: number, title: string, archived_at: string | null } | undefined}
+ */
+export function findDocumentByFileMd5(fileMd5, byteLength) {
+  const byFingerprint = /** @type {{ id: number, title: string, archived_at: string | null } | undefined} */ (
+    db.prepare("SELECT id, title, archived_at FROM documents WHERE file_md5 = ? LIMIT 1").get(fileMd5)
   );
+
+  if (byFingerprint && !byFingerprint.archived_at) {
+    return byFingerprint;
+  }
+
+  const unfingerprinted = findUnfingerprintedDocumentsWithBytes(fileMd5, byteLength);
+  return unfingerprinted.find((document) => !document.archived_at) || byFingerprint || unfingerprinted[0];
 }
 
 // Persist an uploaded PDF: derive its stored path, write the file, extract its
@@ -952,7 +1074,7 @@ export async function createDocument({
       : mimetype || "application/octet-stream";
   const title = titleInput || deriveTitleFromFilename(originalFilename);
   const fileMd5 = md5Hex(fileBuffer);
-  const existingDocument = findDocumentByFileMd5(fileMd5);
+  const existingDocument = findDocumentByFileMd5(fileMd5, fileBuffer.length);
 
   if (existingDocument) {
     throw new DuplicateDocumentError(existingDocument);
@@ -1036,7 +1158,7 @@ export async function createDocument({
 
     // Another upload of the same bytes committed while this one was extracting.
     const racedDocument =
-      error?.errcode === SQLITE_CONSTRAINT_UNIQUE ? findDocumentByFileMd5(fileMd5) : undefined;
+      error?.errcode === SQLITE_CONSTRAINT_UNIQUE ? findDocumentByFileMd5(fileMd5, fileBuffer.length) : undefined;
 
     if (racedDocument) {
       throw new DuplicateDocumentError(racedDocument);

@@ -3,6 +3,8 @@ import path from "node:path";
 import { Router } from "express";
 import { config } from "../config.js";
 import { askQuestionUsingDocuments } from "../services/aiAnswerService.js";
+import { db, withTransaction } from "../database.js";
+import { createSourceGuard } from "../services/documentArchiveService.js";
 import { validateAskResponse } from "../services/askResponseContract.js";
 import {
   DEFEAT_REFUSAL_MESSAGE,
@@ -146,7 +148,10 @@ export function createAskRouter({
     }
 
     try {
-      const result = await askQuestion(question, { history, image, includeMetrics });
+      // Created before any evidence is read: its watermark is the library
+      // generation at this moment (documentArchiveService.js).
+      const sourceGuard = createSourceGuard(db, { withTransaction });
+      const result = await askQuestion(question, { history, image, includeMetrics, sourceGuard });
 
       const hasVerifiedEvidence = Boolean(
         result.evidence && typeof result.evidence === "object"
@@ -216,7 +221,9 @@ export function createAskRouter({
         );
       }
 
-      response.json(payload);
+      // Publish under the write lock: no other process can archive, restore,
+      // or delete a source between the final check and this hand-off.
+      sourceGuard.publish(() => response.json(payload));
     } catch (error) {
       // Honor an error-carried status (e.g. the daily-budget cap sets 429) so the
       // spend backstop reads as "too many requests", not a generic server error.
