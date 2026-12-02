@@ -234,7 +234,7 @@ this alone.
 | N7 | Stop the four pages downloading the whole library | **Done**, except two unset budgets (response time, import throughput) | Slight increase |
 | N8 | Document-health report | High — **in progress** (slice 1 done) | Slight increase |
 | N9 | Repair Planner evaluation suite | High — **in progress** (tooling and confirmed facts done, one-run pilot done; the full baseline remains) | Slight increase (test and eval code only) |
-| N10 | Vehicle-specific library cleanup (soft archive) | High — **in progress** (server and CLI in PR #211; the archive interface is deferred) | Slight increase (one migration pair, one CLI) |
+| N10 | Vehicle-specific library cleanup (soft archive) | High — **in progress** (PR #211 merged; Stage 1, the Track 3 duplicates, done 2026-12-02; the archive interface is deferred) | Slight increase (one migration pair, one CLI) |
 
 **N0 — Recover the zero-chunk corpus. Done, August 2026.**
 *Problem it solved:* 128 of 1,443 documents held zero `document_chunks`. A document with no
@@ -718,10 +718,41 @@ it becomes a practical need.** The initial cleanup uses the command. The archive
 endpoints stay, so the interface can be built later without server changes. No frontend work is
 planned for N10.
 *Order of work:*
-1. finish PR #211 (the real-library `eval:answers` gate, then a squash merge);
+1. finish PR #211 (the real-library `eval:answers` gate, then a squash merge) — **done**, `0e882a1`;
 2. clean up the library with the command, track by track, from the audit's plans;
 3. establish new evaluation baselines on the cleaned library;
 4. reassess **N5** against those baselines.
+
+*Stage 1, 2026-12-02 (done):* a verified copy-based backup first (below); migrations 008, 009, and
+010 applied to the live library by app initialization; then the **138 visually verified Track 3
+duplicates archived** (operation `op-20261202T075503Z-316fd778`, batch `track3-duplicates`).
+The library went from 1,443 to **1,305 active documents** and from 20,447 to **7,556 active
+chunks**; every chunk, embedding, and PDF is kept, all 108 retained copies are active, and the
+integrity and foreign-key checks pass. Undo:
+`npm run library:archive -- --restore --operation op-20261202T075503Z-316fd778 --apply`.
+Tracks 1, 2, 4, and 5 are not archived.
+
+*Confirmed defects found during Stage 1 (not fixed yet):*
+- **Backup: Windows `tar` crashes on some Unicode file names.** `npm run backup` (and the
+  Settings backup download and `npm run restore`, which use the same tar) fails with "tar exited
+  with code 3221225477" on the real library. Reproduced with dummy files: `C:\Windows\System32\tar.exe`
+  (bsdtar 3.8.9, Windows on ARM64) segfaults on a file name containing the emoji "❗️"; an em dash
+  and 300-character paths are fine. Four uploaded PDFs carry "❗️" in their names (documents
+  #1270–#1273). No backup of the real library had ever succeeded (`backup-status.json` never
+  existed). **`npm run backup:drill` cannot catch this: its fixtures use plain ASCII names only.**
+  A fix needs both a tar-independent (or tar-safe) archive path and a drill fixture with non-ASCII
+  names. Until then, back up by hand: Stage 1's copy-based backup (a `VACUUM INTO` snapshot, byte
+  copies of `server/uploads`, a SHA-256 manifest, and recovery notes, rehearsed on a scratch copy) is
+  the method that worked.
+- **PDF download returns HTTP 500 for names with characters outside Latin-1.**
+  `GET /api/documents/:id/file` puts the stored file name in the `Content-Disposition` header's
+  `filename="…"` as is, and Node refuses the header (`ERR_INVALID_CHAR`). Present since the first
+  commit. Five documents cannot be opened in the app: #730 (an em dash in its name) and
+  #1270–#1273 ("❗️"). Their PDFs are intact on disk. None was in Track 3.
+
+*Known data discrepancy:* document #1's PDF (the original demo file) is missing from
+`server/uploads`; the row and its chunks remain. It predates the cleanup (migration 007 reported it
+too) and is unchanged by it.
 
 ### The 2026-10-18 full review
 
