@@ -15,6 +15,7 @@ import {
 } from "../services/attachmentService.js";
 import { normalizeText } from "../utils/text.js";
 import { parsePositiveInt } from "../utils/http.js";
+import { formatContentDisposition } from "../utils/contentDisposition.js";
 
 export const attachmentsRouter = Router();
 
@@ -33,6 +34,9 @@ const upload = multer({
     // default: an index near 2^32 pins the CPU (GHSA-535w-7cp7-47q4).
     fieldArrayIndexLimit: 0,
   },
+  // Browsers send a file's name as UTF-8; without this, busboy reads it as
+  // Latin-1 and "❗️TSB.pdf" is saved as "â\x9D\x97ï¸\x8FTSB.pdf".
+  defParamCharset: "utf8",
   fileFilter: (_request, file, callback) => {
     const extension = path.extname(file.originalname || "").toLowerCase();
     const isImage =
@@ -139,13 +143,15 @@ attachmentsRouter.get("/:id/file", async (request, response) => {
     return;
   }
 
-  const originalFileName = attachment.originalFilename || safeFileName;
-  const encodedOriginalName = encodeURIComponent(originalFileName);
-
   response.setHeader("Content-Type", attachment.mimeType || "image/jpeg");
+  response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader(
     "Content-Disposition",
-    `inline; filename="${safeFileName}"; filename*=UTF-8''${encodedOriginalName}`
+    formatContentDisposition({
+      type: "inline",
+      fallbackName: safeFileName,
+      fileName: attachment.originalFilename || safeFileName,
+    })
   );
 
   response.sendFile(absoluteFilePath);

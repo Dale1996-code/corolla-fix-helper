@@ -81,9 +81,7 @@ If either command is missing, install the OCR tools or set `OCR_ENABLED=false` i
 
 ## Backup Export Fails
 
-Backup export uses the system `tar` command.
-
-If export fails, check that `tar` is available in the environment running the backend.
+The app builds backup archives itself; no system `tar` is needed. If an export fails, the backend terminal logs `Backup export failed: …` with the reason. `npm run backup -- "<folder>"` makes the same archive from the command line and explains each failure; see `docs/backup-restore.md`.
 
 ## Docker Container Starts But Data Does Not Persist
 

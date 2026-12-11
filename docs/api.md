@@ -172,7 +172,11 @@ The file's **bytes** must be a PDF, not just its name or MIME type: the `%PDF-` 
 
 ### `GET /api/documents/:id/file`
 
-Streams the stored PDF inline (`Content-Type: application/pdf`). `404` if the document or its file is missing.
+Streams the stored PDF inline. `404` if the document or its file is missing.
+
+- `Content-Type` is always `application/pdf`, whatever `file_type` the row holds (every document is checked to be a PDF on upload and import; a few early rows say `application/octet-stream`, which made browsers download instead of open). `X-Content-Type-Options: nosniff` is set.
+- `Content-Disposition` is plain ASCII: `inline; filename="<stored name, ASCII fallback>"; filename*=UTF-8''<original name, RFC 8187>`. In the quoted fallback every character outside printable ASCII, and every `"`, `\` and `%`, becomes `_` (one per character, so `❗️` is two); in `filename*` everything outside the RFC 8187 attr-chars is percent-encoded, including `'`, `(`, `)` and `*`. Browsers show the original name. Before December 2026 a stored name holding any character above U+00FF (an emoji, an em dash) made this route answer `500`, because Node refuses such a header value.
+- Upload names are read as UTF-8 (`defParamCharset: "utf8"`), so an uploaded `❗️TSB.pdf` keeps that name instead of a Latin-1 misreading. `GET /api/attachments/:id/file` uses the same header rules, with the image's own type.
 
 ### `POST /api/documents/:id/extract`
 
@@ -1325,7 +1329,7 @@ Body: `commonSystems`, `documentTypes` — the option lists offered on the uploa
 
 ### `GET /api/settings/backup-export`
 
-Streams `corolla-fix-helper-backup-<timestamp>.tar.gz` (database + entire uploads tree) as a download. When the whole archive has been sent it records a `source: "settings"` entry in the last-backup note (no destination, not verified); a failure to save that note is logged and never affects the download. `500` with `{ "error": "Could not create backup export archive." }` if `tar` fails — see the [runbook](runbook.md#backup-export-fails). Restore is a CLI operation, not an API call ([backup-restore.md](backup-restore.md)).
+Streams `corolla-fix-helper-backup-<timestamp>.tar.gz` (database + entire uploads tree) as a download. When the whole archive has been sent it records a `source: "settings"` entry in the last-backup note (no destination, not verified); a failure to save that note is logged and never affects the download. `500` with `{ "error": "Could not create backup export archive." }` if the archive cannot be started (the reason is logged, never sent) — see the [runbook](runbook.md#backup-export-fails). A failure after the first byte cuts the response off, so the browser reports the download as failed instead of saving a short archive. The archive carries a `manifest.json` listing every file's SHA-256, the same as `npm run backup`. Restore is a CLI operation, not an API call ([backup-restore.md](backup-restore.md)).
 
 Host machine only, even with `NETWORK_MODE=1` (`requireLoopback` in `routes/settings.js`). `403` unless all three hold: the connection comes from this machine, the request carries no proxy forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`), and its `Host` is `localhost`, `127.0.0.1` or `[::1]`. The last two refuse a request relayed by a proxy on this machine, such as `tailscale serve` or a Vite dev server started with `--host`. Download backups on the laptop itself, at `http://localhost:4000` (or `:5173` in dev). It is also a side-effect GET, so a cross-site request gets `403` too.
 

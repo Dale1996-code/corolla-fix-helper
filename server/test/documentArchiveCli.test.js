@@ -173,15 +173,8 @@ test("argument errors are refused before anything opens", () => {
   assert.equal(run(["--restore", "--batch", "a b"]).status, 1);
 });
 
-test("a backup taken while documents are archived restores their archive state and audit log", async (t) => {
+test("a backup taken while documents are archived restores their archive state and audit log", async () => {
   const { createBackupArchive, restoreBackup } = await import("../src/services/backupService.js");
-  const { resolveTarExecutable } = await import("../src/services/tarExecutable.js");
-  try {
-    if (spawnSync(resolveTarExecutable(), ["--version"], { stdio: "ignore" }).status !== 0) throw new Error("no tar");
-  } catch {
-    t.skip("no usable tar executable on this machine");
-    return;
-  }
   const archived = run(["--archive", "--apply", "--document-id", String(beta), "--batch", "before-backup", "--reason", "NUMMI"]);
   assert.equal(archived.status, 0, archived.stderr);
 
