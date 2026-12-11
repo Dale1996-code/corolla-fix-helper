@@ -112,3 +112,52 @@ test("a successful restore names where the previous data was kept", () => {
   assert.ok(text.includes(snapshotDir));
   assert.ok(text.includes(previousUploadsDir));
 });
+
+test("a successful restore says whether every file was checked, and names documents without a PDF", () => {
+  const checked = describeRestoreSuccess({
+    ...live,
+    snapshotDir,
+    previousUploadsDir,
+    inventory: { state: "verified", files: 1445, bytes: 1 },
+    documentsWithoutFile: [1],
+  }).join("\n");
+  const older = describeRestoreSuccess({
+    ...live,
+    snapshotDir: null,
+    previousUploadsDir: null,
+    inventory: { state: "not_listed", files: 3, bytes: 1 },
+    documentsWithoutFile: [],
+  }).join("\n");
+
+  assert.match(checked, /all 1,445 files matched/i);
+  assert.match(checked, /1 document has no PDF.*#1/);
+  assert.match(older, /no file list/i);
+  // Both kinds of backup went through the startup check, so both say so.
+  assert.match(checked, /this version of the app started on a copy of it/);
+  assert.match(older, /this version of the app started on a copy of it/);
+  assert.doesNotMatch(older, /matched/i);
+});
+
+test("when something that is not from the restore blocks a move back, the recovery steps say to move it aside first", () => {
+  const previousDatabase = {
+    from: live.databaseFile,
+    to: path.join(snapshotDir, "database", "app.db"),
+    holds: "previous",
+    occupied: true,
+  };
+
+  const text = describeRestoreFailure(
+    failure("rollback_failed", {
+      snapshotDir,
+      unrestoredMoves: [previousDatabase],
+      rollbackErrors: [new Error(`Cannot move ${previousDatabase.to} back: ${live.databaseFile} is in the way.`)],
+    }),
+    live
+  ).join("\n");
+
+  const clearOther = text.indexOf(`${live.databaseFile} holds something that is not from this restore`);
+  const moveBack = text.indexOf(`Move ${previousDatabase.to} back to ${live.databaseFile}`);
+  assert.ok(clearOther !== -1, text);
+  assert.ok(moveBack > clearOther, text);
+  assert.match(text, /keep it until you know what it is/);
+});

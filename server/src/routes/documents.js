@@ -24,6 +24,7 @@ import { setDocumentTags } from "../services/documentTagService.js";
 import { hasOwnField, normalizeText } from "../utils/text.js";
 import { parsePageLimit, parsePageOffset, parsePositiveInt } from "../utils/http.js";
 import { hasPdfSignature } from "../utils/pdfSignature.js";
+import { formatContentDisposition } from "../utils/contentDisposition.js";
 
 export const documentsRouter = Router();
 
@@ -40,6 +41,9 @@ const upload = multer({
     // default: an index near 2^32 pins the CPU (GHSA-535w-7cp7-47q4).
     fieldArrayIndexLimit: 0,
   },
+  // Browsers send a file's name as UTF-8; without this, busboy reads it as
+  // Latin-1 and "❗️TSB.pdf" is saved as "â\x9D\x97ï¸\x8FTSB.pdf".
+  defParamCharset: "utf8",
   fileFilter: (_request, file, callback) => {
     const isPdf =
       file.mimetype === "application/pdf" ||
@@ -182,13 +186,18 @@ documentsRouter.get("/:id/file", async (request, response) => {
     return;
   }
 
-  const originalFileName = document.original_filename || safeFileName;
-  const encodedOriginalName = encodeURIComponent(String(originalFileName));
-
-  response.setHeader("Content-Type", document.file_type || "application/pdf");
+  // Every document is a PDF (uploads and imports check the bytes). A few early
+  // uploads saved file_type as application/octet-stream, which made the
+  // browser download them instead of opening them.
+  response.setHeader("Content-Type", "application/pdf");
+  response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader(
     "Content-Disposition",
-    `inline; filename="${safeFileName}"; filename*=UTF-8''${encodedOriginalName}`
+    formatContentDisposition({
+      type: "inline",
+      fallbackName: safeFileName,
+      fileName: String(document.original_filename || safeFileName),
+    })
   );
 
   response.sendFile(absoluteFilePath);

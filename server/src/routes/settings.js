@@ -1,8 +1,5 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { PassThrough } from "node:stream";
+import { finished } from "node:stream/promises";
 import { Router } from "express";
 import { config } from "../config.js";
 import { db } from "../database.js";
@@ -11,8 +8,8 @@ import {
   updateDocumentDefaults,
 } from "../services/appSettingsService.js";
 import { getAiUsageSnapshot, AI_USAGE_DAY_BOUNDARY } from "../services/aiUsageBudget.js";
-import { resolveTarExecutable } from "../services/tarExecutable.js";
-import { snapshotDatabase } from "../services/databaseSnapshot.js";
+import { writeTarGz } from "../services/backupArchive.js";
+import { prepareBackup } from "../services/backupService.js";
 import {
   backupStatusFileFor,
   describeLastBackup,
@@ -159,30 +156,6 @@ function formatBackupFilename() {
   return `corolla-fix-helper-backup-${stamp}.tar.gz`;
 }
 
-async function createBackupStagingDir() {
-  const stagingRoot = fs.mkdtempSync(path.join(os.tmpdir(), "corolla-fix-helper-backup-"));
-  const databaseDir = path.join(stagingRoot, "database");
-  const uploadsDir = path.join(stagingRoot, "uploads");
-
-  fs.mkdirSync(databaseDir, { recursive: true });
-  fs.mkdirSync(uploadsDir, { recursive: true });
-
-  const databaseFilename = path.basename(config.databaseFile) || `backup-${randomUUID()}.db`;
-  // Snapshot through SQLite (not a raw copy) so committed rows still in the WAL
-  // sidecar are captured. Use the live connection that owns the WAL.
-  snapshotDatabase({
-    sourceFile: config.databaseFile,
-    destinationFile: path.join(databaseDir, databaseFilename),
-    db,
-  });
-
-  if (fs.existsSync(config.uploadsDir)) {
-    fs.cpSync(config.uploadsDir, uploadsDir, { recursive: true });
-  }
-
-  return stagingRoot;
-}
-
 // A Settings download is recorded with no location and no verification: the
 // archive goes to the browser, so the app can neither find the file again nor
 // test-restore it. The status file lives beside the database, outside every
@@ -191,45 +164,50 @@ function recordBackupInStatusFile(backup) {
   recordSuccessfulBackup({ statusFile: backupStatusFileFor(config.databaseFile), backup });
 }
 
+/**
+ * GET /api/settings/backup-export: stream the same archive `npm run backup`
+ * writes (database snapshot, every upload, and a manifest with each file's
+ * SHA-256) straight to the browser, built in-process by backupArchive.js.
+ *
+ * Everything that can fail before the first byte (the database snapshot, an
+ * upload name that could not be restored) fails in `prepare`, answered with a
+ * plain 500. A failure once bytes have gone out destroys the response, so the
+ * browser reports a failed download instead of saving a short file that looks
+ * complete. A cancelled download stops the writer, which closes every file it
+ * holds, and only then is the temporary snapshot removed.
+ */
 export function createBackupExportHandler({
   recordBackup = recordBackupInStatusFile,
   now = () => new Date(),
-  spawnProcess = spawn,
-  resolveTar = resolveTarExecutable,
-  createStagingDir = createBackupStagingDir,
-  removeStagingDir = (stagingRoot) => {
-    fs.rmSync(stagingRoot, { recursive: true, force: true });
-  },
+  prepare = () =>
+    prepareBackup({ databaseFile: config.databaseFile, uploadsDir: config.uploadsDir, db, now }),
+  writeArchive = writeTarGz,
   logger = console,
 } = {}) {
   return async function backupExportHandler(_request, response) {
-    let stagingRoot = "";
-    let tarProcess;
-    let tarExited = false;
-    let stderr = "";
+    let prepared = null;
+    let archive = null;
     let streamingStarted = false;
     let settled = false;
     let cancelled = false;
 
     // Runs from event handlers, where a throw would crash the server, so a
-    // staging folder that cannot be removed is logged instead.
+    // snapshot folder that cannot be removed is logged instead.
     const cleanup = () => {
-      if (stagingRoot) {
-        const dir = stagingRoot;
-        stagingRoot = "";
+      if (prepared) {
+        const finished = prepared;
+        prepared = null;
 
         try {
-          removeStagingDir(dir);
+          finished.cleanup();
         } catch (error) {
-          logger.error(`Could not remove the backup staging folder ${dir}: ${error.message}`);
+          logger.error(`Could not remove the backup's temporary snapshot: ${error.message}`);
         }
       }
     };
 
     // The browser went away before the archive was complete: the download was
-    // cancelled or the tab closed. Without this, tar kept running, blocked on
-    // a pipe nobody reads, and the staging copy of the whole database and
-    // uploads stayed in the temp folder.
+    // cancelled or the tab closed.
     response.on("close", () => {
       if (settled || response.writableFinished) {
         return;
@@ -237,29 +215,24 @@ export function createBackupExportHandler({
 
       settled = true;
       cancelled = true;
-      logger.error("Backup export cancelled before it finished; stopping tar.");
+      logger.error("Backup export cancelled before it finished; stopping the archive.");
 
-      if (tarProcess && !tarExited) {
-        // The staging folder is removed on tar's "close", once tar no longer
-        // holds the staged files open (Windows will not delete open files).
-        tarProcess.kill();
+      if (archive) {
+        // The writer then rejects, closes its files, and the snapshot is
+        // removed below (Windows will not delete a file still open).
+        archive.destroy();
       } else {
         cleanup();
       }
     });
 
-    const fail = (error, exitCode = null) => {
+    const fail = (error) => {
       if (settled) {
         return;
       }
 
       settled = true;
-      cleanup();
-
-      const stderrMessage = stderr.trim();
-      const exitMessage = exitCode === null ? "" : ` with code ${exitCode}`;
-      const detail = stderrMessage || error.message;
-      logger.error(`Backup export tar failed${exitMessage}: ${detail}`);
+      logger.error(`Backup export failed: ${error.message}`);
 
       if (streamingStarted || response.headersSent) {
         response.destroy(error);
@@ -272,115 +245,91 @@ export function createBackupExportHandler({
     };
 
     try {
-      stagingRoot = await createStagingDir();
-
-      // `destroyed` covers a browser that left before the "close" event above
-      // has been delivered.
-      if (cancelled || response.destroyed) {
-        cleanup();
-        return;
-      }
-
-      const tarExecutable = resolveTar();
-      const args = [
-        "-czf",
-        "-",
-        "-C",
-        stagingRoot,
-        "database",
-        "uploads",
-      ];
-
-      tarProcess = spawnProcess(tarExecutable, args, { shell: false });
-
-      tarProcess.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-      });
-
-      tarProcess.stdout.once("data", (firstChunk) => {
-        if (settled) {
-          return;
-        }
-
-        streamingStarted = true;
-        response.setHeader("Content-Type", "application/gzip");
-        response.setHeader(
-          "Content-Disposition",
-          `attachment; filename="${formatBackupFilename()}"`
-        );
-        response.write(firstChunk);
-        tarProcess.stdout.pipe(response, { end: false });
-      });
-
-      tarProcess.on("error", (error) => {
-        tarExited = true;
-
-        if (cancelled) {
-          cleanup();
-          return;
-        }
-
-        fail(new Error(`tar could not start: ${error.message}`));
-      });
-
-      tarProcess.on("close", (exitCode) => {
-        tarExited = true;
-
-        if (cancelled) {
-          cleanup();
-          return;
-        }
-
-        if (exitCode !== 0) {
-          fail(
-            new Error(
-              `tar exited with code ${exitCode}${
-                stderr.trim() ? `: ${stderr.trim()}` : ""
-              }`
-            ),
-            exitCode
-          );
-          return;
-        }
-
-        if (!streamingStarted) {
-          fail(new Error("tar produced no backup archive data."), exitCode);
-          return;
-        }
-
-        if (!settled) {
-          settled = true;
-          cleanup();
-
-          // Counted as a backup only once the whole archive has been handed to
-          // the browser: a failed or cancelled download never reaches "finish".
-          // This runs from an event handler, where a throw would crash the
-          // server, so a note that cannot be saved is logged instead.
-          response.once("finish", () => {
-            try {
-              recordBackup({
-                createdAt: now().toISOString(),
-                source: "settings",
-                archivePath: null,
-                archiveBytes: null,
-                verification: { state: "not_run", checkedAt: null },
-              });
-            } catch (error) {
-              logger.error(`Could not save the last-backup note: ${error.message}`);
-            }
-          });
-
-          response.end();
-        }
-      });
+      prepared = await prepare();
     } catch (error) {
-      if (cancelled) {
-        cleanup();
+      if (!cancelled) {
+        fail(error);
+      }
+
+      return;
+    }
+
+    // `destroyed` covers a browser that left before the "close" event above
+    // has been delivered.
+    if (cancelled || response.destroyed) {
+      cleanup();
+      return;
+    }
+
+    archive = new PassThrough();
+    // The writer's rejection is how a failure is reported (below); this only
+    // keeps the same error, emitted on the stream too, from crashing the server.
+    archive.on("error", () => {});
+    archive.once("data", (firstChunk) => {
+      if (settled) {
         return;
       }
 
-      fail(error);
-    }
+      streamingStarted = true;
+      response.setHeader("Content-Type", "application/gzip");
+      response.setHeader("Content-Disposition", `attachment; filename="${formatBackupFilename()}"`);
+      response.write(firstChunk);
+      archive.pipe(response, { end: false });
+    });
+
+    // Streams in the background: the handler returns once the download has
+    // started, as it did when a tar child process produced the bytes.
+    const stream = async () => {
+      try {
+        await writeArchive({ entries: prepared.entries, output: archive, trailer: prepared.trailer });
+        // Everything the writer produced has been handed to the response.
+        await finished(archive);
+      } catch (error) {
+        if (!cancelled) {
+          fail(error);
+        }
+
+        return;
+      } finally {
+        cleanup();
+      }
+
+      if (settled) {
+        return;
+      }
+
+      if (!streamingStarted) {
+        fail(new Error("The backup archive came out empty."));
+        return;
+      }
+
+      settled = true;
+
+      // Counted as a backup only once the whole archive has been handed to
+      // the browser: a failed or cancelled download never reaches "finish".
+      // This runs from an event handler, where a throw would crash the
+      // server, so a note that cannot be saved is logged instead.
+      response.once("finish", () => {
+        try {
+          recordBackup({
+            createdAt: now().toISOString(),
+            source: "settings",
+            archivePath: null,
+            archiveBytes: null,
+            verification: { state: "not_run", checkedAt: null },
+          });
+        } catch (error) {
+          logger.error(`Could not save the last-backup note: ${error.message}`);
+        }
+      });
+
+      response.end();
+    };
+
+    stream().catch((error) => {
+      logger.error(`Backup export failed unexpectedly: ${error.message}`);
+      response.destroy(error);
+    });
   };
 }
 

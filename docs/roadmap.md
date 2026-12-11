@@ -234,7 +234,7 @@ this alone.
 | N7 | Stop the four pages downloading the whole library | **Done**, except two unset budgets (response time, import throughput) | Slight increase |
 | N8 | Document-health report | High — **in progress** (slice 1 done) | Slight increase |
 | N9 | Repair Planner evaluation suite | High — **in progress** (tooling and confirmed facts done, one-run pilot done; the full baseline remains) | Slight increase (test and eval code only) |
-| N10 | Vehicle-specific library cleanup (soft archive) | High — **in progress** (PR #211 merged; Stage 1, the Track 3 duplicates, done 2026-12-02; the archive interface is deferred) | Slight increase (one migration pair, one CLI) |
+| N10 | Vehicle-specific library cleanup (soft archive) | High — **in progress** (PR #211 merged; Stage 1, the Track 3 duplicates, and Stage 2, the Track 1 other-plant/other-engine documents, done 2026-12-02; further archiving waits for the backup and restore fixes; the archive interface is deferred) | Slight increase (one migration pair, one CLI) |
 
 **N0 — Recover the zero-chunk corpus. Done, August 2026.**
 *Problem it solved:* 128 of 1,443 documents held zero `document_chunks`. A document with no
@@ -730,9 +730,35 @@ The library went from 1,443 to **1,305 active documents** and from 20,447 to **7
 chunks**; every chunk, embedding, and PDF is kept, all 108 retained copies are active, and the
 integrity and foreign-key checks pass. Undo:
 `npm run library:archive -- --restore --operation op-20261202T075503Z-316fd778 --apply`.
-Tracks 1, 2, 4, and 5 are not archived.
+At the end of Stage 1, Tracks 1, 2, 4, and 5 were not archived.
 
-*Confirmed defects found during Stage 1 (not fixed yet):*
+*Stage 2, 2026-12-02 (done):* the Stage 1 record above was merged first (PR #213). Before
+archiving: the live library was confirmed at migration 010 and exactly as Stage 1 left it; the
+pre-cleanup backup was re-verified; the post-Stage-1 database was snapshotted and checksummed
+(the uploads were confirmed unchanged, so the Stage 1 PDF copies still back it); and the Track 1
+plan was checked against its checksummed copy: 184 documents, every one present and active, none
+in any other track, every row high confidence, and **none of the 53 protected documents kept
+active** (the TMC-made ABS/VSC/TRAC wiring among them) in it. Then the **184 Track 1 documents
+were archived** (operation `op-20261202T081512Z-1b706b68`, batch `track1-other-variant`): pages
+that print only another assembly plant ("Except TMC Made") or another engine. The library went
+from 1,305 to **1,121 active documents** and from 7,556 to **7,022 active chunks**; the stored
+totals are unchanged (1,443 documents, 20,447 chunks, all embedded). Verified afterwards: the
+integrity and foreign-key checks pass, every PDF is byte-identical to the backup, all protected
+documents are active, every archived document still opens by id, the archived set is exactly
+Track 1 plus Track 3, keyword search over the 47 answer-eval questions returns no archived
+document (none lost all its results), and the embedding cache holds exactly the 7,022 active
+chunks. Re-checked on 2026-12-10: unchanged. Undo:
+`npm run library:archive -- --restore --operation op-20261202T081512Z-1b706b68 --apply`.
+Tracks 2, 4, and 5 are not archived.
+
+*Owner decision, 2026-12-10:* **further archive operations wait for a dependable, tested backup and
+restore** (the two defects below). Remaining N10 work after that, each track needing its own
+approval: Track 2 (35 medium-confidence other-variant documents, still to be reviewed), Track 5 (59
+documents for equipment the car does not have), and Track 4 (8 test uploads); then steps 3 and 4
+above (new evaluation baselines on the cleaned library, then reassess N5).
+
+*Confirmed defects found during Stage 1 (both fixed in the 2026-12-10 reliability phase; see the
+resolution notes after them):*
 - **Backup: Windows `tar` crashes on some Unicode file names.** `npm run backup` (and the
   Settings backup download and `npm run restore`, which use the same tar) fails with "tar exited
   with code 3221225477" on the real library. Reproduced with dummy files: `C:\Windows\System32\tar.exe`
@@ -750,9 +776,73 @@ Tracks 1, 2, 4, and 5 are not archived.
   commit. Five documents cannot be opened in the app: #730 (an em dash in its name) and
   #1270–#1273 ("❗️"). Their PDFs are intact on disk. None was in Track 3.
 
+*Resolution, 2026-12-10 (reliability phase, branch `claude/backup-restore-reliability`):*
+- **Backup and restore no longer use any system `tar`.** Root cause, confirmed by experiment:
+  Windows' `tar.exe` converts each name to the ANSI code page (1252 here) and crashes (0xC0000005)
+  on any name with no mapping, emoji or not (also ✓, Cyrillic, CJK, U+FE0F); on extraction it skips
+  such entries and exits 1. No `tar` option avoids it. `server/src/services/backupArchive.js` now
+  writes and reads the archive itself: standard pax `.tar.gz`, UTF-8 names, readable by GNU tar,
+  and it restores archives made by the earlier code (subject to the stricter name rules, which
+  none of the app's own stored names can trip). The manifest now lists every file's
+  SHA-256 and the documents whose PDF was already missing; the test restore and restore check
+  them. Free-space checks (per drive, needs on one drive added together), a strict extraction
+  allow-list (no links, sparse files, `..`, absolute paths, duplicates, two spellings of one folder
+  by letter case or Unicode form, a path used as file and folder, Windows-invalid or short names,
+  overwrites, and caps on entries, metadata, and manifest size), and a streamed Settings download
+  that is cut off rather than truncated on failure came with it. An independent review (Codex)
+  also found a restore defect older than this work: a backup whose `database/` folder held a
+  `-wal` file beside the database validated with the log's rows and installed without them. A
+  backup's `database/` folder must now hold exactly one file. A second review round added a
+  startup check: the test restore and restore run this version's own startup steps (pending
+  migrations) on a throwaway copy of the database, so a database with the right table names that
+  the app cannot start on is refused instead of installed. It also brought the name rules in line
+  with how NTFS compares names (`σ`/`ς`, `ABC~DE~1`, 255-character parts), made the writer
+  enforce the reader's limits up front, and made a failed run remove its `.partial` only while it
+  is still the same file. A third round published by a hard link that fails if the name is taken
+  (a check-then-rename only on drives without hard links), refused to publish a `.partial`
+  swapped after its check, counted every non-file byte against the reader's limit, and let the
+  startup check follow the app's own `SEED_DEMO` setting. A fourth round also refused a `.partial`
+  rewritten in place, left a file another program saves at the new name alone, stopped instead of
+  renaming when a file is held open, re-checked the staged copy before a restore swaps it in, and
+  allowed one restore at a time (`<DATABASE_FILE>.restore-lock`).
+  Rounds five to ten tightened publishing and restore against other programs working in the
+  same folders: identity checks read through `lstat` (a link no longer passes for its target),
+  the restore lock is owner-only (a crashed restore's lock is reported, never taken over), each
+  swap rename and rollback rename checks its destination first, a source file rewritten mid-read
+  fails the backup, the live paths are resolved first (a trailing separator in `UPLOADS_DIR` put
+  the staged folder inside the uploads folder; older than this work), the inside-the-uploads
+  check handles names starting with two dots, and staging creates every path itself, one file at
+  a time; on failure it deletes a staged file only if it created that file and the file still
+  holds the backup's bytes (identity alone failed on Linux, where a file deleted and saved again
+  usually gets the same inode). The remaining check-then-act windows, from a fraction of a
+  millisecond to the time it takes to read one file, are listed in `docs/backup-restore.md`.
+  The drill now uses emoji, em-dash, Cyrillic/CJK, and long names. Verified on an isolated copy
+  of the real library: `npm run backup` (1,445 files,
+  test restore passed), `npm run restore` into an empty location (all 22 table digests and all
+  1,444 upload names and bytes identical to the live library), a real Settings download (verified
+  the same way), and GNU tar extracting the new archive.
+- **PDF downloads send an ASCII-only `Content-Disposition`** (quoted fallback plus RFC 8187
+  `filename*`, `server/src/utils/contentDisposition.js`), always `Content-Type: application/pdf`
+  with `nosniff`. On the isolated copy all 1,443 documents answered 200 with the exact stored bytes
+  except #1 (404, below); #730 and #1270–#1273 open in the browser. A second Unicode defect turned up
+  and was fixed with it: multer read upload names as Latin-1, so a new upload named "❗️TSB.pdf"
+  would have been saved under a garbled name (`defParamCharset: "utf8"`). Stored files were not
+  renamed.
+- With both fixed, the owner's condition for further archive operations is met once this work is
+  merged; each remaining track still needs its own approval.
+
 *Known data discrepancy:* document #1's PDF (the original demo file) is missing from
 `server/uploads`; the row and its chunks remain. It predates the cleanup (migration 007 reported it
 too) and is unchanged by it.
+*Investigated 2026-12-10:* the file never existed. Before 24 June 2026 every startup seeded a demo
+document row, "Sample Maintenance Schedule" (source "Seed Data", stored name
+`sample-maintenance-schedule.pdf`), and the seed never wrote a PDF for it. Commit `c7507a0` made
+seeding opt-in (`SEED_DEMO`) and added a writer for the demo PDF, but only when seeding runs, so
+the old row was never given its file. It holds one 88-character chunk of demo text, no symptom or
+procedure links, and is active. Opening it answers 404, which is correct, and backups now name it
+as a document without a PDF. Nothing was changed. Whether to archive it (it is not real manual
+content) is an owner decision; `npm run demo:seed` would write the stub PDF but is not
+recommended on the real library.
 
 ### The 2026-10-18 full review
 
