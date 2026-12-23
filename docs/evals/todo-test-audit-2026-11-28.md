@@ -52,6 +52,7 @@ Smaller: the brake-work warning tells the owner to bleed the system even for a p
 1. **Unit-column alignment (group A).** Done as N4-U, measured offline. Its remainder, **N4-U9** (rows
    the reader cannot place still verify a number in the wrong unit), is a safety-relevant follow-up
    tracked under roadmap N4 and pinned by the oracle row `N4-U9-unaligned-row-wrong-unit`.
+   *(Update 2026-12-23: N4-U9 now fails closed; the row gates. See the iteration log.)*
 2. **Planner safety rules (group F).** XS, deterministic, only stricter.
 3. **The task-subject check for every claim carrying a figure (H1).** S; measure on the planner's
    fragment probe.

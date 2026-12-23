@@ -863,8 +863,8 @@ function sameUnit(left, right) {
  * manual's figure beside the claim (owner decision D1) from the very comparison
  * that verified it, so the figure shown can never be one this check did not use.
  */
-function printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells) {
-  const [first] = evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells);
+function printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff) {
+  const [first] = evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff);
 
   return first ? first.printed : null;
 }
@@ -875,9 +875,12 @@ function printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitC
  * all, because a figure printed in two rows of a table may be the right figure
  * in either one (see checkClaimRow).
  *
+ * `unitCells` is unitTableNumbers' reading of the evidence, and `cutOff`, when
+ * given, cutOffUnits' reading of the cited chunk.
+ *
  * @returns {Array<{ printed: string, index: number }>}
  */
-function evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells) {
+function evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff = null) {
   if (!Number.isFinite(spec.value)) {
     return [];
   }
@@ -935,24 +938,29 @@ function evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, u
   // A number that sits in a unit-header table's row is printed in its own
   // column's unit and no other (N4-U, unitColumnCells): "37 377 27" under
   // "N*m kgf*cm ft.*lbf" prints 37 N*m, never 37 ft-lbf or 377 N*m. A number
-  // no cell holds is judged as before.
-  // A fuse rating or a gear position cut off a quote ("10 A", "2 L") is set
-  // aside for a claim of another kind, as comparableSpecs sets it aside above.
-  const cellAt = (index) =>
-    unitCells.find(
-      (cell) =>
-        index >= cell.start &&
-        index < cell.end &&
-        !(cell.cut && isCurrentSymbol(cell.unit) && !findCurrentUnit(spec.unit)) &&
-        !(cell.cut && isVolumeSymbol(cell.unit) && !isVolumeClaim)
-    );
+  // under such a header that cannot be placed is printed in no unit at all
+  // (N4-U9): its cell's unit is null and it supports no claim. A number no cell
+  // holds is not under a header of several units and is judged as before.
+  const cellAt = (index) => unitCells.find((cell) => index >= cell.start && index < cell.end);
+  // The units the chunk prints after a cut quote's last number (cutOffUnits).
+  // A fuse rating or a gear position ("10 A", "2 L") is set aside for a claim of
+  // another kind, as comparableSpecs sets it aside above.
+  const cutUnits = (cutOff?.units ?? []).filter(
+    (unit) =>
+      !(isCurrentSymbol(unit) && !findCurrentUnit(spec.unit)) && !(isVolumeSymbol(unit) && !isVolumeClaim)
+  );
 
   return evidenceNumbers
     .filter((candidate) => candidate.value === spec.value)
     .filter((candidate) => {
+      if (cutUnits.length && candidate.index === cutOff.index) {
+        if (cutUnits.some((unit) => !sameUnit(unit, spec.unit))) return false;
+        if (cutOff.everyPlacement) return true;
+      }
+
       const cell = cellAt(candidate.index);
 
-      return !cell || sameUnit(cell.unit, spec.unit);
+      return !cell || (cell.unit !== null && sameUnit(cell.unit, spec.unit));
     })
     .map(({ raw, index }) => ({ printed: raw, index }));
 }
@@ -993,8 +1001,10 @@ function headerUnitsIn(text) {
 // header has units is a row, and its i-th number is printed in the i-th unit.
 // Anything else -- a row printing fewer or more numbers (an omitted column, a
 // footnoted extra cell, a label ending in a number), two rows with no label
-// between them, a range or a unit-bearing figure among the cells -- places no
-// cell at all, so those numbers are judged exactly as before. Reading a cell
+// between them, a range or a unit-bearing figure among the cells -- cannot be
+// placed, and its numbers verify in NO header unit (N4-U9, owner decision
+// 2026-12-11: fail closed where a row's attribution is not reliable). So a
+// correct claim on such a row is refused with the wrong ones. Either reading
 // only ever REMOVES candidate printings of a figure, never adds one.
 const UNIT_HEADER_GAP_REGEX = /^[\s()[\]]*$/;
 const TABLE_CELL_GAP_REGEX = /^[ \t\u00a0]+$/;
@@ -1009,6 +1019,21 @@ const TABLE_CELL_JOINER_REGEX = /^\s*(?:[-–—~/±+]|\+\s*\/\s*-?|to|and|or)\s
  * @param {string} text
  */
 export function unitColumnCells(text) {
+  return unitTableNumbers(text).filter((cell) => cell.unit !== null);
+}
+
+/**
+ * Every number printed after a header of several units: the ones unitColumnCells
+ * places, with their unit, and the rest with `unit: null` (N4-U9). A number
+ * before the first such header is not under it and is not listed; one after a
+ * later lone header unit is listed, because the rows there are no longer known
+ * to sit under either header. A header naming one unit twice ("N*m N*m") is not
+ * a header of several units: whatever its columns are, their unit is not in doubt.
+ *
+ * @param {string} text
+ * @returns {Array<{ raw: string, value: number, start: number, end: number, unit: string | null }>}
+ */
+function unitTableNumbers(text) {
   const source = String(text || "");
   const units = [
     ...[...source.matchAll(SPELLED_HEADER_UNIT_REGEX)].map((match) => ({
@@ -1039,6 +1064,12 @@ export function unitColumnCells(text) {
     }
   }
 
+  const severalUnits = runs.find((run) => run.some((unit) => !sameUnit(unit.unit, run[0].unit)));
+
+  if (!severalUnits) {
+    return [];
+  }
+
   const headers = runs.filter(
     (run) =>
       run.length >= 2 &&
@@ -1048,9 +1079,9 @@ export function unitColumnCells(text) {
   // Only a whole bare-number token can be a cell: the "15" and "89" inside a
   // tire size ("P185/65R15 88S") are pieces of a name. Leaving them out keeps
   // their text between the numbers around them, so it also breaks any run.
-  const numbers = signedNumbers(source).filter(
-    (number) => Number.isFinite(number.value) && tokenAt(source, number.index) === number.raw
-  );
+  const everyNumber = allNumbersIn(source);
+  const numbers = everyNumber.filter((number) => tokenAt(source, number.index) === number.raw);
+  /** @type {Array<{ raw: string, value: number, start: number, end: number, unit: string | null }>} */
   const cells = [];
 
   for (const header of headers) {
@@ -1101,25 +1132,42 @@ export function unitColumnCells(text) {
     }
   }
 
+  const placed = new Set(cells.map((cell) => cell.start));
+  const tableStart = severalUnits[severalUnits.length - 1].end;
+
+  for (const number of everyNumber) {
+    if (number.index >= tableStart && !placed.has(number.index)) {
+      cells.push({
+        raw: number.raw,
+        value: number.value,
+        start: number.index,
+        end: number.index + number.raw.length,
+        unit: null,
+      });
+    }
+  }
+
   return cells;
 }
 
 /**
- * The unit the cited CHUNK prints right after the quote's last number, when the
- * quote stops before it: "Trim bracket x Panel 4.0 41 35" cut from "... 4.0 41 35
+ * The units the cited CHUNK prints right after the quote's last number, when the
+ * quote stops before them: "Trim bracket x Panel 4.0 41 35" cut from "... 4.0 41 35
  * in.*lbf". That number is printed in that unit, whatever column header sits
  * above it -- small torques print their last cell in in.*lbf under an ft.*lbf
  * header, so the cut quote read as "35 ft-lbf", about twelve times the torque.
  *
  * Only a quote's last number can lose its unit to the cut. The quote is placed
  * as chunkApartFigures places it (whitespace- and case-insensitive, on token
- * boundaries), and, as there, the unit counts only when EVERY placement prints
- * one, the same one. Returned as a cell in the quote's positions, or null.
+ * boundaries). When it is printed more than once, a unit ANY placement prints
+ * can refuse a claim in another unit (N4-U9), but only a unit every placement
+ * prints (`everyPlacement`) overrides the number's column.
  *
  * @param {string} quoteText
  * @param {string} chunkText
+ * @returns {{ index: number, units: string[], everyPlacement: boolean } | null}
  */
-function cutOffUnitCell(quoteText, chunkText) {
+function cutOffUnits(quoteText, chunkText) {
   const quote = String(quoteText || "");
   const last = signedNumbers(quote).at(-1);
 
@@ -1138,8 +1186,9 @@ function cutOffUnitCell(quoteText, chunkText) {
 
   const cased = shown.length === haystack.length ? shown : haystack;
   const lastNumber = String(last.raw).replace(/\s+/g, " ");
-  /** @type {string | null | undefined} */
-  let unit;
+  /** @type {string[]} */
+  const units = [];
+  let everyPlacement = true;
 
   for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
     if (!startsOnBoundary(haystack, at, needle) || !endsOnBoundary(haystack, at + needle.length, needle)) {
@@ -1153,18 +1202,15 @@ function cutOffUnitCell(quoteText, chunkText) {
     const spec = readSpecs(window).find(
       (candidate) => candidate.value === last.value && window.indexOf(candidate.printed) === 0
     );
-    const found = spec && spec.printed.length > lastNumber.length ? spec.unit : null;
 
-    if (unit === undefined) {
-      unit = found;
-    } else if (unit !== found) {
-      unit = null;
+    if (spec && spec.printed.length > lastNumber.length) {
+      units.push(spec.unit);
+    } else {
+      everyPlacement = false;
     }
-
-    if (unit === null) break;
   }
 
-  return unit ? { raw: last.raw, value: last.value, start: last.index, end: last.index + last.raw.length, unit } : null;
+  return units.length ? { index: last.index, units, everyPlacement } : null;
 }
 
 /** All numbers appearing anywhere in the evidence text, unit or not, signed. */
@@ -1189,7 +1235,7 @@ function collapseGrade(text) {
  * range usually match one printed range).
  *
  * `chunkText`, when given, is the cited chunk: a last number whose unit the
- * quote cut off is printed in that unit (cutOffUnitCell). It only ever adds
+ * quote cut off is printed in that unit (cutOffUnits). It only ever adds
  * rejections.
  *
  * @returns {{ unsupported: string[], printedFigures: string[] }}
@@ -1205,8 +1251,8 @@ function matchClaimNumbers(claimText, evidenceText, chunkText) {
   const evidenceSpecs = readSpecs(evidenceText);
   const headerUnits = headerUnitsIn(evidenceText);
   // A number the chunk prints with the unit the quote cut off is read first.
-  const cutOff = cutOffUnitCell(evidenceText, chunkText);
-  const unitCells = [...(cutOff ? [{ ...cutOff, cut: true }] : []), ...unitColumnCells(evidenceText)];
+  const cutOff = cutOffUnits(evidenceText, chunkText);
+  const unitCells = unitTableNumbers(evidenceText);
   const unsupported = [];
   const printedFigures = [];
 
@@ -1229,7 +1275,7 @@ function matchClaimNumbers(claimText, evidenceText, chunkText) {
 
       printed = evidenceGrade.printed;
     } else {
-      printed = printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells);
+      printed = printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff);
 
       if (printed === null) {
         unsupported.push(spec.raw);
@@ -2613,7 +2659,7 @@ function rowsHoldingFigures(specs, rows, evidence) {
   const evidenceNumbers = allNumbersIn(evidence);
   const evidenceSpecs = readSpecs(evidence);
   const headerUnits = headerUnitsIn(evidence);
-  const unitCells = unitColumnCells(evidence);
+  const unitCells = unitTableNumbers(evidence);
   const rowOf = (index) => rows.findIndex((row) => index >= row.start && index < row.end);
   const figureRows = specs.map(
     (spec) =>
@@ -3032,7 +3078,7 @@ function columnReading(rows, index, specs, evidence, sourceRows, sourceText) {
   const evidenceNumbers = allNumbersIn(evidence);
   const evidenceSpecs = readSpecs(evidence);
   const headerUnits = headerUnitsIn(evidence);
-  const unitCells = unitColumnCells(evidence);
+  const unitCells = unitTableNumbers(evidence);
   const cellAt = (position) =>
     quoteCells.findIndex(([start, end]) => position >= start && position < end);
   /** @type {Set<number> | null} */
