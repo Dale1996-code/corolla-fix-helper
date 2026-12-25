@@ -66,6 +66,9 @@ const S1_CUT_BEFORE_UNIT = "Tighten the oil drain plug to 37";
 // acknowledged and unacknowledged readiness would be identical in every line and
 // the acknowledged half of the capture would never be exercised.
 const BRAKE_SENTENCE = "Tighten the brake caliper bracket bolts to 32 N·m (24 ft-lbf).";
+// The quote starts at the heading: a figure must be tied to its task's part, and
+// the bolt sentence alone never says "pad".
+const BRAKE_QUOTE = `Front brake pad replacement, fixture procedure. Clean the bracket. ${BRAKE_SENTENCE}`;
 const BRAKE_CORPUS = [
   {
     documentId: 901,
@@ -73,7 +76,7 @@ const BRAKE_CORPUS = [
     originalFilename: "brake-service-notes-synthetic-fixture.pdf",
     pageNumber: 2,
     chunkIndex: 0,
-    chunkText: `Front brake pad replacement, fixture procedure. Clean the bracket. ${BRAKE_SENTENCE} Then refit the wheel.`,
+    chunkText: `${BRAKE_QUOTE} Then refit the wheel.`,
     origin: "invented",
   },
 ];
@@ -155,7 +158,7 @@ export async function recordSyntheticRuns({ runAgent, extractTasks, createPlanRu
   // 8: safety-critical work, so readiness differs once the owner acknowledges it.
   const brake = createScriptedModel([
     [searchCall(1, "brake caliper bracket bolt torque")],
-    ({ input }) => [finalizeCall([numericClaim(BRAKE_SENTENCE, /Brake Service Notes/, input)])],
+    ({ input }) => [finalizeCall([numericClaim(BRAKE_SENTENCE, /Brake Service Notes/, input, BRAKE_QUOTE)])],
   ]);
   runs.push(
     await recordPlannerRun(
