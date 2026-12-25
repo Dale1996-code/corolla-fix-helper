@@ -4,7 +4,7 @@
 > Anything else that looks like a roadmap lives in [`docs/archive/`](archive/) and is history, not a plan.
 >
 > - **Covers:** August 2026 → August 2027
-> - **Last reviewed:** 17 November 2026, against `main` at `cf6acf6` (PR #187); **N4** updated 28 November 2026 for N4-U, against `2b90e4b`
+> - **Last reviewed:** 17 November 2026, against `main` at `cf6acf6` (PR #187); **N4** updated 23 December 2026 for N4-U9, against `b8e9ac8`
 > - **Supersedes:** [`docs/archive/roadmap-v1.md`](archive/roadmap-v1.md) and the strategy review in [`docs/archive/strategy-review-2026-08.pdf`](archive/strategy-review-2026-08.pdf)
 
 **Naming rule so this never gets confusing again:** the current roadmap is always this
@@ -81,7 +81,7 @@ state a plan imagined.
   unit printed once in a header or the next cell (#187), with matching `unit_cut` and
   `unit_not_stated` checks in the planner (#183, #184, #187). Under a header of several units
   (`N*m kgf*cm ft.*lbf`), a bare table number now counts only in its own column's unit (N4-U),
-  except in rows the reader cannot place (N4-U9, open). These make the verifier
+  and one in a row the reader cannot place counts in none (N4-U9). These make the verifier
   stricter; they still do not prove that a verified claim follows from its quote (see **N4**).
   The iteration log records what the larger ones newly rejected on the real library.
 
@@ -148,8 +148,8 @@ state a plan imagined.
   the claim's unit, can tell which column a number came from only where the chunk prints the
   header and one cell per column (F4, #170, with the limits listed under **N4**), and which
   **unit** column only where a header of two or more units sits over a row printing one number
-  per unit (N4-U, November 2026); elsewhere it still cannot, and a row it cannot place can
-  still verify a number in the wrong unit (**N4-U9**, open).
+  per unit (N4-U, November 2026); elsewhere it still cannot, and under such a header a
+  number it cannot place now verifies in no unit (**N4-U9**, December 2026), at the cost of some correct claims.
 - **The Repair Planner's claim check is lexical, and narrower than it reads.** Until Stage
   5-E2 of the 2026-10-18 audit (PR #152), a planner claim passed if its text appeared
   anywhere in its quote, so a fragment could drop the "Do not" before it or attach a number
@@ -541,18 +541,16 @@ the owner's library: of 1,884 claims on 183 real quotes, wrong-unit accepts went
 correct claim was newly rejected, and 37,686 planner fragments were unchanged (see the
 [iteration log](evals/ask-rag-iteration-log.md)). It does not measure how often a model writes such
 a claim: no Ask capture was replayed.
-*Remaining before N4 is done:* two items, each needing its own reviewed change.
+*Remaining before N4 is done:* compound claims, which needs its own reviewed change.
 
-- **N4-U9 — rows the unit-column reader cannot place (safety-relevant).** Where a row prints fewer
-  or more numbers than its header has units (an omitted column, a footnoted extra cell, a label
-  ending in a number), two rows run together with no label, a range or tolerance touches the row,
-  the header prints a unit twice, or the chunk prints the quote twice with different units after
-  it, no number is placed and the old fallback still applies: a number can verify in another
-  column's unit, a wrong torque shown as verified. 189 number runs under the 45 real torque headers
-  are not read; most end in a unit-bearing cell (`… 40 in.*lbf`), which turns the fallback off
-  anyway, so how many remain exposed has not been counted. Pinned as the `N4-U9` `todo` row in the
-  evidence oracle. A fail-closed rule for such rows was costly for F4 (one correct torque row lost,
-  none protected), so measure before choosing between refusing them and reading them.
+- **N4-U9 — rows the unit-column reader cannot place (safety-relevant): done, December 2026.** Where a row prints fewer or more numbers than its header has units, two rows run
+  together with no label, a range or tolerance touches the row, the whole header is printed twice, or the
+  chunk prints the quote twice with different units after it, a number now verifies in no header unit
+  (owner decision, 2026-12-11). Measured on a snapshot of the library: of 334 table claims newly refused,
+  259 were wrong and 75 correct; no self-quoting sentence and none of 250 saved Ask verdicts changed
+  (see the [iteration log](evals/ask-rag-iteration-log.md)). 26 of the 75 are on two active specification
+  pages whose header repeats each unit side by side; that layout is now read (owner decision, 2026-12-25;
+  three or more different units only), which recovered all 26 with no wrong claim accepted.
 - **Compound claims** — one decision: multi-specification claims, where one subject is derived per
   claim (described in the known limitations above).
 *What it still does not cover:* claim shapes with no parsable head noun keep the numeric

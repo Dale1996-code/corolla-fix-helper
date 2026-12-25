@@ -56,7 +56,7 @@ test("a decimal cell and a footnote mark after the last cell do not move a colum
   assert.deepEqual(cellsOf(`${HEADER} Bracket bolt 7.8 80 69 *1`), ["7.8 N*m", "80 kgf*cm", "69 ft.*lbf"]);
 });
 
-test("shapes that are not read: no cell is placed, so the fallback behaves as before", () => {
+test("shapes that are not read: no cell is placed", () => {
   for (const [what, text] of [
     ["fewer numbers than units", `${HEADER} Oil pan drain plug 37 27`],
     ["more numbers than units", `${HEADER} Oil pan drain plug 37 377 27 30`],
@@ -102,12 +102,53 @@ test("a quote with no header run, or a single header unit, is judged exactly as 
   assert.equal(verify("The drain plug torque is 27 N*m.", inline), "numeric_anomaly");
 });
 
-test("a row that is not read keeps the old verdict, right and wrong (the pinned limit)", () => {
-  const quote = `${HEADER} Oil pan drain plug 37 27`;
+test("a row that cannot be placed verifies in no header unit, right or wrong (N4-U9, the accepted cost)", () => {
+  for (const cells of ["37 27", "37 377 27 30", "No. 2 37 377 27", "37 377 27 25 255 18", "37 - 43 377 27", "37 +/- 4 377 27"]) {
+    const quote = `${HEADER} Oil pan drain plug ${cells}`;
 
-  // Accepted before and after: which unit each number is under cannot be read.
-  assert.equal(verify("The oil pan drain plug torque is 37 N*m.", quote), "accept");
-  assert.equal(verify("The oil pan drain plug torque is 37 ft-lbf.", quote), "accept");
+    for (const claimed of ["37 N*m", "37 ft-lbf", "27 ft-lbf", "27 N*m"]) {
+      assert.equal(verify(`The oil pan drain plug torque is ${claimed}.`, quote), "numeric_anomaly", `${claimed}: ${cells}`);
+    }
+  }
+});
+
+test("a header repeating each of three or more units side by side is read as one column per unit", () => {
+  const header = "Part tightened N*m N*m N*m kgf*cm kgf*cm kgf*cm ft.*lbf ft.*lbf ft.*lbf";
+
+  assert.deepEqual(cellsOf(`${header} Drain plug 37 377 27 Filter cap 25 255 18`), [
+    "37 N*m",
+    "377 kgf*cm",
+    "27 ft.*lbf",
+    "25 N*m",
+    "255 kgf*cm",
+    "18 ft.*lbf",
+  ]);
+});
+
+test("a repeated header that leaves the columns in doubt is not read, and nothing under it verifies", () => {
+  for (const [what, text] of [
+    // 37 and 40 may be the two N*m columns with the ft*lbf ones left empty.
+    ["only two different units", "Part tightened N*m N*m ft.*lbf ft.*lbf Drain plug 37 40"],
+    ["units repeated unevenly", "Part tightened N*m N*m kgf*cm ft.*lbf Drain plug 37 377 27"],
+    ["the whole header repeated", "Part tightened N*m kgf*cm ft.*lbf N*m kgf*cm ft.*lbf Drain plug 37 377 27"],
+    ["a number for every printed column", "Part tightened N*m N*m kgf*cm kgf*cm ft.*lbf ft.*lbf Drain plug 37 40 377 408 27 30"],
+  ]) {
+    assert.deepEqual(unitColumnCells(text), [], what);
+    assert.equal(verify("The drain plug torque is 37 N*m.", text), "numeric_anomaly", what);
+  }
+});
+
+test("a number after a later header unit is not under the first header, and is not placed either", () => {
+  const quote = `${HEADER} Drain plug 37 377 27 Torque N*m Filter cap 25 255 18`;
+
+  assert.equal(verify("The filter cap torque is 255 N*m.", quote), "numeric_anomaly");
+  assert.equal(verify("The drain plug torque is 37 N*m.", quote), "accept");
+});
+
+test("a number printed before the header is not under it, so it is judged as before", () => {
+  const quote = `Torque (N*m): filter cap 25. ${HEADER} Drain plug 37 377 27`;
+
+  assert.equal(verify("The filter cap torque is 25 N*m.", quote), "accept");
 });
 
 test("a wrong-column figure is redacted from its gap like any other unverified figure", () => {
@@ -156,15 +197,17 @@ test("what follows a quote is a cut-off unit only when it reads as one", () => {
   }
 });
 
-test("a quote the chunk prints twice is read only if both placements cut the same unit (pinned)", () => {
+test("a quote the chunk prints twice: any placement cutting another unit refuses the last number (N4-U9)", () => {
   const quote = `${HEADER} Bolt 4.0 41 35`;
   const chunk = `${quote} in.*lbf. ${quote} Clip.`;
 
-  // One placement prints no unit after 35, so nothing is known: as before.
-  assert.equal(verify("The bolt torque is 35 ft-lbf.", quote, chunk), "accept");
+  // One placement prints another unit after 35, so its unit is in doubt.
+  assert.equal(verify("The bolt torque is 35 ft-lbf.", quote, chunk), "numeric_anomaly");
   assert.equal(verify("The bolt torque is 35 ft-lbf.", quote, `${quote} in.*lbf. ${quote} in.*lbf.`), "numeric_anomaly");
-  // Two placements cutting two different units: nothing is known either.
-  assert.equal(verify("The bolt torque is 35 ft-lbf.", quote, `${quote} in.*lbf. ${quote} N*m.`), "accept");
+  assert.equal(verify("The bolt torque is 35 ft-lbf.", quote, `${quote} in.*lbf. ${quote} N*m.`), "numeric_anomaly");
+  // A placement printing the claim's own unit, or a fuse letter, is no doubt.
+  assert.equal(verify("The bolt torque is 35 ft-lbf.", quote, `${quote} ft.*lbf. ${quote} Clip.`), "accept");
+  assert.equal(verify("The bolt torque is 35 ft-lbf.", quote, `${quote} A Fuse. ${quote} Clip.`), "accept");
 });
 
 test("the planner's shared numeric check reads no chunk, so it is unchanged by the cut-off rule", () => {

@@ -2889,7 +2889,91 @@ export const ASK_ORACLE = [
   // units, so "377 N*m" -- the kgf*cm cell, ten times the torque -- verified.
   // Invented tables; the figures convert into one another like real rows.
   ...unitColumnRows(),
+  ...unplaceableRowRows(),
 ];
+
+/**
+ * N4-U9: a number under a header of several units that cannot be placed under
+ * one of them verifies in none of them. Each layout gets a wrong-unit claim and
+ * a control: a correct claim the layout must not take down with it. A correct
+ * claim on the unplaceable row itself is refused too -- the accepted cost,
+ * pinned in unitColumns.test.js. Invented text only.
+ *
+ * @returns {EvidenceOracleRow[]}
+ */
+function unplaceableRowRows() {
+  const header = "Part tightened N*m kgf*cm ft.*lbf";
+  const filterRow = "Oil filter cap 25 255 18";
+  const wrong = "The oil pan drain plug torque is 377 N*m.";
+  const neighbor = "The oil filter cap torque is 25 N*m.";
+  /**
+   * @param {string} id
+   * @param {string} quote
+   * @param {string} claim
+   * @param {"accept" | "reject"} expect
+   * @param {string} note
+   * @param {string} [chunkText]
+   * @returns {EvidenceOracleRow}
+   */
+  const row = (id, quote, claim, expect, note, chunkText = `${quote} Replace the gasket.`) => ({
+    id,
+    verifier: "ask",
+    channel: "documentSupported",
+    chunkText,
+    quote,
+    claim,
+    expect,
+    finding: expect === "accept" ? "control" : "N4-U9-unplaceable-row",
+    note,
+  });
+  /** @type {Array<[string, string, string]>} */
+  const layouts = [
+    ["fewer-numbers", "Oil pan drain plug 377 27", "a column is omitted"],
+    ["more-numbers", "Oil pan drain plug 37 377 27 30", "an extra cell follows the three"],
+    ["label-ending-in-a-number", "Oil pan drain plug No. 2 37 377 27", "the label's own number joins the cells"],
+    ["range", "Oil pan drain plug 37 - 43 377 27", "a range is one cell printed as two numbers"],
+    ["tolerance", "Oil pan drain plug 37 +/- 4 377 27", "a tolerance is part of the first cell"],
+  ];
+  const cut = `${header} Oil pan drain plug 4.0 41 35`;
+  const cutTwice = `${cut} in.*lbf. ${cut} Replace the gasket.`;
+  const doubled = "Part tightened N*m ft.*lbf N*m ft.*lbf Oil pan drain plug 37 27 40 30";
+  const repeated = "Part tightened N*m N*m kgf*cm kgf*cm ft.*lbf ft.*lbf Oil pan drain plug 37 377 27";
+
+  return [
+    ...layouts.flatMap(([id, cells, why]) => [
+      row(`N4-U9-${id}-wrong-unit`, `${header} ${cells}`, wrong, "reject",
+        `377 is the kgf*cm figure, and ${why}, so no number of the row can be placed.`),
+      row(`control-N4-U9-${id}-readable-neighbor-row`, `${header} ${cells} ${filterRow}`, neighbor, "accept",
+        "The next row prints one number per unit and is still read."),
+    ]),
+    row("N4-U9-two-rows-no-label-wrong-unit", `${header} Oil pan drain plug 37 377 27 25 255 18`, wrong, "reject",
+      "Two rows run together: six numbers under three units."),
+    row("control-N4-U9-two-rows-no-label-readable-neighbor-row",
+      `${header} Oil pan drain plug 37 377 27 40 408 30 ${filterRow}`, neighbor, "accept",
+      "The labelled row after them is still read."),
+    row("N4-U9-header-unit-printed-twice-wrong-unit", doubled, "The oil pan drain plug torque is 27 N*m.", "reject",
+      "27 is a ft*lbf figure under a header printing each unit twice, which is not read by position."),
+    row("control-N4-U9-one-unit-printed-twice", "Part tightened N*m N*m Oil pan drain plug 37 40",
+      "The oil pan drain plug torque is 37 N*m.", "accept",
+      "A header naming one unit twice leaves no doubt about the unit."),
+    row("N4-U9-units-repeated-side-by-side-wrong-unit", repeated, wrong, "reject",
+      "The header prints each unit twice side by side (a merged cell in the page's text); 377 is the kgf*cm cell."),
+    row("control-N4-U9-units-repeated-side-by-side-n-m", repeated, "The oil pan drain plug torque is 37 N*m.", "accept",
+      "One number per different unit, in the header's order, is read like a plain header."),
+    row("control-N4-U9-units-repeated-side-by-side-ft-lbf", repeated, "The oil pan drain plug torque is 27 ft-lbf.", "accept",
+      "The last group's cell."),
+    row("N4-U9-quote-printed-twice-wrong-unit", cut, "The oil pan drain plug torque is 35 ft-lbf.", "reject",
+      "The chunk prints the quote twice, once followed by in.*lbf: 35 may be an in*lbf figure.", cutTwice),
+    row("control-N4-U9-quote-printed-twice-earlier-cell", cut, "The oil pan drain plug torque is 4.0 N*m.", "accept",
+      "Only the last number's unit is in doubt.", cutTwice),
+    row("N4-U9-value-readable-only-in-another-parts-row",
+      `${header} Crossmember bolt 18 184 Stabilizer link nut 18 184 13`, "The crossmember bolt torque is 18 N*m.", "reject",
+      "18 N*m is read in the link nut's row; the crossmember's own 18 is in a row that cannot be placed, so the row check may not use it."),
+    row("control-N4-U9-unit-printed-beside-the-figure",
+      `${header} Oil pan drain plug 37 N*m 27 ft.*lbf`, "The oil pan drain plug torque is 37 N*m.", "accept",
+      "The figure carries its own unit, so the header is not needed."),
+  ];
+}
 
 /**
  * The N4-U rows (see the comment above). Invented text only.
@@ -2949,8 +3033,8 @@ function unitColumnRows() {
     row("N4-U8-bracketed-header-wrong-column", bracketed, "The oil pan drain plug torque is 377 N*m.", "reject",
       "The same header with each unit in brackets."),
     row("N4-U9-unaligned-row-wrong-unit", unaligned, "The oil pan drain plug torque is 37 ft-lbf.", "reject",
-      "KNOWN LIMIT, pinned, safety-relevant (roadmap N4, N4-U9): a row printing fewer (or more) numbers than the header has units gets no reading, so any of its numbers still verifies under any header unit, as before -- a wrong torque shown as verified. Which unit a cell is under cannot be read by position here.",
-      { finding: "N4-U9-unplaceable-row", todo: "N4-U9-unplaceable-row" }),
+      "Fewer numbers than the header has units: which unit each is under cannot be read by position, so none verifies through the header (N4-U9, fail closed). Formerly a todo row.",
+      { finding: "N4-U9-unplaceable-row" }),
     {
       id: "N4-U10-quote-cut-off-the-cells-own-unit",
       verifier: "ask",
