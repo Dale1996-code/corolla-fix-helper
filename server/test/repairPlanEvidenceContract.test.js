@@ -744,7 +744,7 @@ test("an empty claims array can only ever be not_found", () => {
   assert.equal(result.citations.length, 0);
 });
 
-test("cherry-picking cannot reach verified: one rejection keeps the run partial", () => {
+test("cherry-picking cannot reach facts_verified: one rejection keeps the run partial", () => {
   const result = build([
     claim(),
     claim({ claim: "torque the caliper bolts to 90 ft-lb", evidenceQuote: "torque the caliper bolts to 90 ft-lb" }),
@@ -752,9 +752,9 @@ test("cherry-picking cannot reach verified: one rejection keeps the run partial"
 
   // One good claim survives, but the dropped one is an admission that something
   // requested could not be grounded. It must not be silently discarded into a
-  // clean "verified".
+  // clean "facts_verified".
   assert.equal(result.verifiedClaims.length, 1);
-  assert.notEqual(result.evidenceStatus, "verified");
+  assert.equal(result.evidenceStatus, "partial");
   assert.ok(result.gaps.length >= 1);
 });
 
@@ -770,7 +770,7 @@ test("a multi-task plan with evidence for only one task is partial", () => {
   assert.match(result.gaps.join(" "), /No verified evidence was found for task 2/);
 });
 
-test("verified requires every task covered and both requirement groups resolved", () => {
+test("facts_verified requires every task covered and both requirement groups resolved", () => {
   const result = build(
     [
       claim(),
@@ -780,7 +780,9 @@ test("verified requires every task covered and both requirement groups resolved"
     { availableTools: ["10 mm wrench", "socket set"], availableParts: ["brake pads"] }
   );
 
-  assert.equal(result.evidenceStatus, "verified");
+  assert.equal(result.evidenceStatus, "facts_verified");
+  // Every check passed, and the procedure is still not claimed to be complete.
+  assert.equal(result.procedureCompleteness, "not_confirmed");
   assert.equal(result.requirements.tools.status, "satisfied");
   assert.equal(result.requirements.parts.status, "satisfied");
   assert.deepEqual(result.gaps, []);

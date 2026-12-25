@@ -913,11 +913,26 @@ export function assessTaskCoverage({ tasks, accepted, rejected }) {
 }
 
 /**
+ * Whether the plan is known to hold every step of the repair.
+ *
+ * Always `not_confirmed`, and deliberately not derived from anything: these
+ * checks prove a statement is printed on a page, and nothing here can see a
+ * step that was left out. Never infer `confirmed` from claim counts, task
+ * coverage, or step numbers. Only a person who has read the cited pages could
+ * confirm it, and no such control exists yet.
+ */
+export const PROCEDURE_CONFIRMED = "confirmed";
+export const PROCEDURE_NOT_CONFIRMED = "not_confirmed";
+
+/**
  * Derives the run's evidence status.
  *
- * `verified` is a claim about THIS RUN, not about the manuals: every displayed
- * statement passed the exact checks above. It does not mean the uploaded PDFs
- * are complete.
+ * `facts_verified` is a claim about THIS RUN'S STATEMENTS, not about the
+ * manuals or the repair: every displayed statement passed the exact checks
+ * above. One accepted statement per task is enough to earn it, so it never
+ * means the procedure is complete -- that is reported separately, as
+ * `procedureCompleteness` (roadmap PL-1). It was called `verified` until PL-1;
+ * captures recorded before then still carry the old word.
  */
 export function deriveEvidenceStatus({ coverage, accepted, requirements }) {
   const technicalAccepted = accepted.filter((claim) =>
@@ -934,7 +949,7 @@ export function deriveEvidenceStatus({ coverage, accepted, requirements }) {
   const requirementsResolved =
     requirements.tools.status !== "unknown" && requirements.parts.status !== "unknown";
 
-  return everyTaskCovered && requirementsResolved ? "verified" : "partial";
+  return everyTaskCovered && requirementsResolved ? "facts_verified" : "partial";
 }
 
 /**
@@ -1127,6 +1142,7 @@ export function buildRepairPlanEvidence(payload, { tasks, sources, availableTool
   return {
     valid: true,
     evidenceStatus,
+    procedureCompleteness: PROCEDURE_NOT_CONFIRMED,
     requirements,
     coverage,
     citations,

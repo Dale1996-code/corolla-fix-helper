@@ -670,8 +670,8 @@ in the browser.
 **N9 — Repair Planner evaluation suite.**
 *Problem it solves:* the planner is the app's second AI feature, and unlike Ask it has no way
 to say whether a change made it better or worse. Its own status words cannot be that measure:
-one grounded claim can read as `verified`, readiness 100, `ready` for a plan whose procedure is
-mostly missing (measured offline, on invented text). The suite asks instead, for each fact a
+one grounded claim could read as `verified`, readiness 100, `ready` for a plan whose procedure was
+mostly missing (measured offline, on invented text; fixed by PL-1 below). The suite asks instead, for each fact a
 plan should contain, which layer failed: task derivation, the source, retrieval, the verifier,
 or the model leaving it out.
 *Design:* [`docs/planner-eval-spec.md`](planner-eval-spec.md). It is measure-only (owner
@@ -701,8 +701,19 @@ when the evidence prints it only with a different modifier than the task, `subje
 such as "engine" still grounds another part's spec, both `todo` rows from a 2026-11-27 investigation); a symptom
 or context sentence after the repair ("They squeal when I brake.") became an extra, sometimes
 safety-critical, task in five of five briefs (spec decision D7: deferred, pinned as `todo`); and
-whether `verified` / `ready` should require a complete procedure is spec decision D6, deferred until
-a baseline exists.
+whether `verified` / `ready` should require a complete procedure was spec decision D6, settled by PL-1.
+
+*PL-1, facts verified is not procedure complete (owner decision 2026-12-11; design approved
+2026-12-25; **done**).* `verified` is renamed `facts_verified`; every completed plan separately reports
+`procedureCompleteness: "not_confirmed"`, which is never inferred; and no plan can reach `ready`
+(tools and parts are 20 points each, and a 10-point "Complete procedure confirmed" row is never
+earned). *Evidence:* `server/test/plannerProcedureCompleteness.test.js` runs the measured case through
+the real agent: `facts_verified`, not confirmed, 90, `almost_ready`. `eval:planner:replay` on the pilot
+capture changes no verdict, status, or readiness level, because that run was already `partial` /
+`almost_ready` (50); only its saved checklist notes gain the new sentence. On a capture of the
+invented baseline runs recorded at `b8e9ac8`, 3 of 8 statuses go `verified` → `facts_verified` and 2
+runs go `ready` (100) → `almost_ready` (90), with 0 of 17 claim verdicts changed. *Not built:* a way for
+the owner to confirm completeness after reading the cited pages.
 
 **N10 — Vehicle-specific library cleanup (soft archive).**
 *Problem:* the library holds documents for other plants, other engines, and equipment the car does

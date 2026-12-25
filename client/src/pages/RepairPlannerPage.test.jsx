@@ -59,23 +59,24 @@ const completedRun = [
         },
       ],
       // Brake work the owner has not acknowledged: tools, parts, and skill all
-      // score, but the safety row cannot, so the run is capped below Ready and
+      // score, but the safety and procedure rows cannot, so the run stays below Ready and
       // the job is routed to a shop. This is what the server actually produces
       // now -- the old fixture claimed Ready + DIY, which is unreachable.
       readiness: {
-        score: 80,
+        score: 70,
         level: "almost_ready",
         safetyCritical: true,
         safetyAcknowledged: false,
         safetyFlags: ["Brake work affects stopping safety."],
         rubric: [
-          { id: "tools_listed", label: "Required tools listed", points: 25, met: true },
+          { id: "tools_available", label: "Required tools verified and on hand", points: 20, met: true },
           {
             id: "safety_reviewed",
             label: "Safety-critical work acknowledged",
             points: 20,
             met: false,
           },
+          { id: "procedure_confirmed", label: "Complete procedure confirmed", points: 10, met: false },
         ],
         gaps: ["Safety-critical work detected (brake system)."],
       },
@@ -115,7 +116,7 @@ const completedRun = [
       checklistDraft: {
         title: "Replace front brake pads",
         status: "planned",
-        description: "Saved from a Repair Planner run (evidence: partial).",
+        description: "Saved from a Repair Planner run (partly verified; procedure not confirmed).",
         notes:
           "Verified statements from your documents\n1. Replace front brake pads\n   - torque caliper bolts to 25 ft-lb (Brake Service Guide, page 4)",
         items: [{ text: "Replace front brake pads" }],
@@ -181,7 +182,7 @@ test("RepairPlannerPage streams agent activity, plan text, and structured artifa
   expect(screen.getByText("Brakes · Intermediate")).toBeInTheDocument();
 
   // Structured artifacts from the done event.
-  expect(screen.getByText("80/100")).toBeInTheDocument();
+  expect(screen.getByText("70/100")).toBeInTheDocument();
   expect(screen.getByText("Almost ready")).toBeInTheDocument();
   expect(screen.queryByText("Ready")).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Owner checklist" })).toBeInTheDocument();
@@ -292,8 +293,9 @@ test("the general notices are still shown when the run fails", async () => {
 //
 // The readiness rubric charges 20 points for "Safety-critical work
 // acknowledged". These tests exist because the page once rendered that
-// requirement with no control anywhere that could satisfy it, so a
-// safety-critical plan could never reach Ready.
+// requirement with no control anywhere that could satisfy it. Acknowledging
+// earns those points; it does not make a plan Ready, because nothing confirms
+// that the procedure is complete (PL-1).
 
 const ACK_LABEL = /I understand this plan includes safety-critical work/i;
 
@@ -302,14 +304,15 @@ const acknowledgedResponse = {
   planRunId: "run-abc",
   safetyAcknowledged: true,
   readiness: {
-    score: 100,
-    level: "ready",
+    score: 90,
+    level: "almost_ready",
     safetyCritical: true,
     safetyAcknowledged: true,
     safetyFlags: ["Brake work affects stopping safety."],
     rubric: [
-      { id: "tools_listed", label: "Required tools listed", points: 25, met: true },
+      { id: "tools_available", label: "Required tools verified and on hand", points: 20, met: true },
       { id: "safety_reviewed", label: "Safety-critical work acknowledged", points: 20, met: true },
+      { id: "procedure_confirmed", label: "Complete procedure confirmed", points: 10, met: false },
     ],
     gaps: [],
   },
@@ -346,7 +349,7 @@ async function buildSafetyCriticalPlan() {
   return screen.findByRole("checkbox", { name: ACK_LABEL });
 }
 
-test("a safety-critical plan renders an unchecked acknowledgment control it cannot reach Ready without", async () => {
+test("a safety-critical plan renders an unchecked acknowledgment control", async () => {
   mockPlanThenAcknowledgment();
 
   const checkbox = await buildSafetyCriticalPlan();
@@ -425,8 +428,11 @@ test("acknowledging updates readiness and the checklist without regenerating the
     );
   });
 
-  expect(await screen.findByText("100/100")).toBeInTheDocument();
-  expect(screen.getByText("Ready")).toBeInTheDocument();
+  expect(await screen.findByText("90/100")).toBeInTheDocument();
+  // The points are earned; the plan still does not read as Ready.
+  expect(screen.getByText("Almost ready")).toBeInTheDocument();
+  expect(screen.queryByText("Ready")).not.toBeInTheDocument();
+  expect(screen.getByText("Complete procedure confirmed (10 pts)")).toBeInTheDocument();
   expect(checkbox).toBeChecked();
   expect(screen.getByText("DIY")).toBeInTheDocument();
   expect(screen.queryByText(/Safety-critical work detected/)).not.toBeInTheDocument();
@@ -439,7 +445,7 @@ test("acknowledging updates readiness and the checklist without regenerating the
 
   // The panel must not keep demanding an acknowledgment the owner has given
   // while the rubric row above it reads as met.
-  expect(screen.queryByText(/cannot reach Ready until you acknowledge/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/stay unearned until you acknowledge/i)).not.toBeInTheDocument();
   expect(screen.getByText(/You have acknowledged the risk in this plan/i)).toBeInTheDocument();
 });
 
@@ -458,7 +464,7 @@ test("the checked state follows the server's score, not the click", async () => 
     await screen.findByText("That plan is no longer available to acknowledge.")
   ).toBeInTheDocument();
   expect(checkbox).not.toBeChecked();
-  expect(screen.getByText("80/100")).toBeInTheDocument();
+  expect(screen.getByText("70/100")).toBeInTheDocument();
   expect(screen.queryByText("Ready")).not.toBeInTheDocument();
 });
 
@@ -472,7 +478,7 @@ test("clearing the planner drops the acknowledgment along with the plan", async 
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
 
   expect(screen.queryByRole("checkbox", { name: ACK_LABEL })).not.toBeInTheDocument();
-  expect(screen.queryByText("100/100")).not.toBeInTheDocument();
+  expect(screen.queryByText("90/100")).not.toBeInTheDocument();
 });
 
 test("regenerating a plan starts the acknowledgment unchecked again", async () => {
@@ -490,7 +496,7 @@ test("regenerating a plan starts the acknowledgment unchecked again", async () =
 
   const regenerated = await screen.findByRole("checkbox", { name: ACK_LABEL });
   expect(regenerated).not.toBeChecked();
-  expect(screen.getByText("80/100")).toBeInTheDocument();
+  expect(screen.getByText("70/100")).toBeInTheDocument();
   expect(screen.queryByText("Ready")).not.toBeInTheDocument();
 });
 
@@ -502,14 +508,15 @@ test("a plan with no safety-critical work shows no acknowledgment control or blo
         {
           type: "done",
           status: "completed",
-          evidenceStatus: "verified",
+          evidenceStatus: "facts_verified",
+          procedureCompleteness: "not_confirmed",
           text: "Oil change plan",
           artifacts: {
             tasks: [{ id: 1, title: "Change the engine oil", system: "Engine", difficulty: "beginner" }],
             citations: [],
             readiness: {
-              score: 100,
-              level: "ready",
+              score: 90,
+              level: "almost_ready",
               safetyCritical: false,
               safetyAcknowledged: true,
               safetyFlags: [],
@@ -538,7 +545,7 @@ test("a plan with no safety-critical work shows no acknowledgment control or blo
   });
   fireEvent.click(screen.getByRole("button", { name: /build repair plan/i }));
 
-  expect(await screen.findByText("Ready")).toBeInTheDocument();
+  expect(await screen.findByText("90/100")).toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: ACK_LABEL })).not.toBeInTheDocument();
   expect(screen.queryByText(/acknowledgment required/i)).not.toBeInTheDocument();
 });
@@ -650,6 +657,7 @@ function doneFrame(evidenceStatus, gaps = []) {
     type: "done",
     status: "completed",
     evidenceStatus,
+    procedureCompleteness: "not_confirmed",
     text: "Repair plan\n\n1. Torque caliper bolts to 25 ft-lb [S1]",
     artifacts: {
       tasks: [{ id: 1, title: "Replace front brake pads", system: "Brakes", difficulty: "beginner" }],
@@ -676,15 +684,33 @@ async function runWithFrames(frames) {
 }
 
 test("RepairPlannerPage renders each evidence status with honest wording", async () => {
-  await runWithFrames([doneFrame("verified")]);
+  await runWithFrames([doneFrame("facts_verified")]);
 
-  expect(await screen.findByText("Verified against your documents")).toBeInTheDocument();
-  // "Verified" must not read as a promise about the manuals themselves.
-  expect(screen.getByText(/not a promise that your manuals cover the whole repair/i)).toBeInTheDocument();
+  expect(await screen.findByText("Facts verified")).toBeInTheDocument();
   // Nor as a promise about each statement: the check shows where a statement
   // came from, not that it is the whole, correct step (3B-07).
   expect(screen.queryByText(/word-for-word/i)).not.toBeInTheDocument();
   expect(screen.getByText(/not that it is the complete or correct step/i)).toBeInTheDocument();
+});
+
+// PL-1: the facts and the procedure are two separate answers, and the second is
+// "not confirmed" for every plan, however many facts were verified.
+test.each(["facts_verified", "partial", "not_found"])(
+  "a %s plan says its procedure is not confirmed",
+  async (evidenceStatus) => {
+    await runWithFrames([doneFrame(evidenceStatus)]);
+
+    expect(await screen.findByText("Procedure not confirmed")).toBeInTheDocument();
+    expect(screen.getByText(/cannot tell whether any steps are missing/i)).toBeInTheDocument();
+  }
+);
+
+test("a plan that does not say whether its procedure is complete reads as not confirmed", async () => {
+  const frame = doneFrame("facts_verified");
+  delete frame.procedureCompleteness;
+  await runWithFrames([frame]);
+
+  expect(await screen.findByText("Procedure not confirmed")).toBeInTheDocument();
 });
 
 test("RepairPlannerPage shows the partial banner and its gaps", async () => {

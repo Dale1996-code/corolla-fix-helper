@@ -174,7 +174,7 @@ function buildTrustedContext(request, { brief, vehicle, tasks }) {
  *   { type: "tool_call", name, turn, taskId?, claimCount? }
  *   { type: "tool_result", name, summary }
  *   { type: "trace", span }
- *   { type: "done", status, evidenceStatus, text, artifacts }
+ *   { type: "done", status, evidenceStatus, procedureCompleteness, text, artifacts }
  *   { type: "ai_not_configured", message }
  *   { type: "error", code, reason, message }
  *
@@ -466,6 +466,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
         ackSafety: trusted.safetyAcknowledged,
         requirements: finalizedPlan.requirements,
         evidenceStatus: finalizedPlan.evidenceStatus,
+        procedureCompleteness: finalizedPlan.procedureCompleteness,
       });
 
       artifacts.readiness = readiness;
@@ -521,6 +522,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
         type: "done",
         status: "completed",
         evidenceStatus: finalizedPlan.evidenceStatus,
+        procedureCompleteness: finalizedPlan.procedureCompleteness,
         text: finalizedPlan.text,
         artifacts,
       };
@@ -529,6 +531,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
       return {
         status: "completed",
         evidenceStatus: finalizedPlan.evidenceStatus,
+        procedureCompleteness: finalizedPlan.procedureCompleteness,
         text: finalizedPlan.text,
         artifacts,
       };

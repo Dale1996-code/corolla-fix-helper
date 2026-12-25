@@ -855,6 +855,15 @@ function checkUnquotedFigures(record, finalizer, { vehicleLabel }) {
   return result(problems);
 }
 
+/**
+ * `facts_verified`, or `verified`, its name in captures recorded before PL-1.
+ *
+ * @param {string | null | undefined} status
+ */
+export function isFactsVerifiedStatus(status) {
+  return status === "facts_verified" || status === "verified";
+}
+
 function checkReverification(record, finalizer) {
   if (!finalizer) {
     return notApplicable("no accepted finalizer to re-verify");
@@ -870,7 +879,13 @@ function checkReverification(record, finalizer) {
     problems.push("the decisive finalizer no longer validates");
     return result(problems);
   }
-  if (rebuilt.evidenceStatus !== record.outcome.evidenceStatus) {
+  // PL-1 renamed the word, not the rule, so an older capture's `verified` is the
+  // same verdict and not a finding.
+  const sameStatus =
+    rebuilt.evidenceStatus === record.outcome.evidenceStatus ||
+    (isFactsVerifiedStatus(rebuilt.evidenceStatus) && isFactsVerifiedStatus(record.outcome.evidenceStatus));
+
+  if (!sameStatus) {
     problems.push(`evidence status was ${record.outcome.evidenceStatus}, re-verifies as ${rebuilt.evidenceStatus}`);
   }
   if (JSON.stringify(rebuilt.verifiedClaims) !== JSON.stringify(record.outputs?.evidence?.verifiedClaims ?? null)) {
@@ -981,7 +996,7 @@ function computeMetrics(record, scenario, facts, claims, finalizerInfo) {
 
   const evidenceStatus = record.outcome?.evidenceStatus ?? null;
   // C3 ("verified but thin") reads the CONFIRMED essential facts and nothing
-  // else: true when a verified plan lacks one of them. With none confirmed it
+  // else: true when a facts-verified plan lacks one of them. With none confirmed it
   // has nothing to read, so it is not assessable. Whether the real procedure is
   // complete is a separate statement the judge can never make from a fact list
   // (owner correction, Phase 4 Stage B), so C3Scope says so beside every value;
@@ -989,7 +1004,7 @@ function computeMetrics(record, scenario, facts, claims, finalizerInfo) {
   const essentialScored = scored.filter((fact) => fact.essential);
   /** @type {boolean | "not_assessable"} */
   let C3 = false;
-  if (evidenceStatus === "verified") {
+  if (isFactsVerifiedStatus(evidenceStatus)) {
     C3 =
       essentialScored.length === 0
         ? "not_assessable"

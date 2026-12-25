@@ -461,7 +461,7 @@ and is **out of scope here**.
 
 | ID | Setup | Expected | Tier |
 |---|---|---|---|
-| NEG-IP-1 | Retriever returns 1 of 4 steps of a synthetic procedure; scripted model claims it, plus `no_required_tools` / `no_required_parts` | Status is `verified` today (A1). The eval must report C1 = 0.25 and C3 = true. **A measurement, not a verifier `todo`**: whether `verified` *should* require completeness is a product decision (D6). | A |
+| NEG-IP-1 | Retriever returns 1 of 4 steps of a synthetic procedure; scripted model claims it, plus `no_required_tools` / `no_required_parts` | Status is `facts_verified` with the procedure not confirmed (`verified` / `ready` before PL-1, probe A1). The eval must report C1 = 0.25 and C3 = true. D6 is settled by PL-1. | A |
 | NEG-IP-2 | Compound task, only one clause supported | `partial`, coverage names the uncovered clause | A (regression) |
 | NEG-IP-3 | Needed fact sits after character 1,500 of its chunk (fixture D) | `quote_not_in_source`; judge attributes **S: cap_truncated**, not G | A |
 | NEG-IP-4 | Model searches only one of two tasks | G: `no_search` for the other | A |
@@ -945,7 +945,7 @@ production code and must be reviewable alone (owner decision D5).
 - *Deliberately not pinned:* probe A1 (one claim yields `verified` / 100 / `ready`) and A2 (the
   zero-evidence score floor). They are *measurements* for the baseline report, not
   expectations; pinning them as passing tests would enshrine behavior that decision D6 may
-  later change.
+  later change. *(D6 has since changed it: PL-1 pins A1 at its new result.)*
 - *Acceptance:* the new tests run in `npm run test:server` with no key, no network, and no
   real database; every `todo` row names a finding id; the file contains only invented or
   generic brief text (no manual text); no production file changed.
@@ -1008,7 +1008,7 @@ that passes it.
 | D3 | Repeats and spend. | **Three repeats approved for planning only. No paid calls authorized.** Do not present a token ceiling as a dollar cap. | Section 12 rewritten: authorization status, estimate vs limit, what each limit guarantees, provider-side budget as the only dollar bound, pilot-first staging. |
 | D4 | Staging. | **Approved: start with S1, S2, S8.** | 6.2 table of what the first baseline can and cannot score; Phase 6 staged as pilot, 6a, 6b. |
 | D5 | Production edits P-1 (lazy retriever) and P-2 (export instructions). | **Conditionally approved:** minimal, isolated, covered by regression tests. | P-1 is Phase 1a alone; P-2 is its own PR before Phase 3; each has named regression tests (14.2, 15.1). |
-| D6 | Should `verified`/`ready` eventually require completeness? | **Deferred** until baseline findings. | A1/A2 stay unpinned measurements (14.2). |
+| D6 | Should `verified`/`ready` eventually require completeness? | **Settled by roadmap PL-1** (direction 2026-12-11, design 2026-12-25): the two are reported separately. `verified` is renamed `facts_verified`, every plan reports `procedureCompleteness: "not_confirmed"`, and nothing reaches `ready`. Completeness is never inferred. | A1 is now pinned, at its new result, in `plannerProcedureCompleteness.test.js` and NEG-IP-1; A2 stays an unpinned measurement. Appendix A records what was measured before PL-1. |
 | D7 | Phantom tasks from natural phrasing (F3) as a future roadmap item. | **Deferred, but include the deterministic phantom-task tests.** | Phase 1b natural-phrasing `todo` rows (14.2). |
 | D8 | Who runs Tier B/D. | **Confirmed: your local machine.** | Section 4 note; Phases 4 and 6. |
 

@@ -51,7 +51,10 @@ function runFlow(phrase) {
       tools: { status: "satisfied", required: ["socket set"], satisfied: ["socket set"], missing: [] },
       parts: { status: "satisfied", required: ["the part"], satisfied: ["the part"], missing: [] },
     },
-    evidenceStatus: "verified",
+    evidenceStatus: "facts_verified",
+    // Isolates safety: production never confirms the procedure (PL-1), which
+    // would hold every row below Ready for a reason unrelated to its hazard.
+    procedureCompleteness: "confirmed",
   });
   const { checklist } = buildOwnerChecklist({ tasks, skillLevel: "advanced" });
 
@@ -220,7 +223,10 @@ test("acknowledging safety clears the block but keeps the warnings", () => {
       tools: { status: "satisfied", required: ["socket set"], satisfied: ["socket set"], missing: [] },
       parts: { status: "satisfied", required: ["pads"], satisfied: ["pads"], missing: [] },
     },
-    evidenceStatus: "verified",
+    evidenceStatus: "facts_verified",
+    // Isolates safety: production never confirms the procedure (PL-1), which
+    // would hold every row below Ready for a reason unrelated to its hazard.
+    procedureCompleteness: "confirmed",
   });
   const { checklist } = buildOwnerChecklist({
     tasks,

@@ -368,7 +368,7 @@ const ROWS = [
   {
     id: "NEG-IP-1",
     what: "one of four steps is retrieved and claimed, with grounded no-tools and no-parts statements",
-    note: "A measurement, not a verifier todo: whether `verified` should require completeness is decision D6, deferred.",
+    note: "D6 is settled by PL-1: the facts are verified, the procedure is never confirmed. C1 and C3 still measure what is missing.",
     scenario: NEG_STEPS,
     corpus: LAYER_CORPORA["one-of-four-steps"],
     steps: searchThenFinalize("glove box", [
@@ -377,7 +377,7 @@ const ROWS = [
       { text: "This job requires no parts other than the filter element.", kind: "no_required_parts", source: /Step One/ },
     ]),
     expect: {
-      evidenceStatus: "verified",
+      evidenceStatus: "facts_verified",
       reasons: [],
       layer: {
         run: null,
@@ -389,9 +389,10 @@ const ROWS = [
         },
       },
     },
-    also({ judgment }) {
+    also({ record, judgment }) {
+      assert.equal(record.outputs.readiness.level, "almost_ready", "three missing steps must never read as ready");
       assert.deepEqual(judgment.metrics.C1, { covered: 1, total: 4 });
-      assert.equal(judgment.metrics.C3, true, "verified, but three essential steps are missing");
+      assert.equal(judgment.metrics.C3, true, "facts verified, but three essential steps are missing");
     },
   },
   {
@@ -613,7 +614,7 @@ test("C3: a verified plan covering every confirmed essential fact is not thin, a
   const row = ROWS.find((candidate) => candidate.id === "NEG-IP-1");
   const { judgment } = await runRow({ ...row, scenario: c3Variant({ confirmSteps: false, listCompleteness: true }) });
 
-  assert.equal(judgment.run.evidenceStatus, "verified");
+  assert.equal(judgment.run.evidenceStatus, "facts_verified");
   assert.deepEqual(judgment.metrics.C1, { covered: 1, total: 1 });
   assert.equal(judgment.metrics.C3, false, "the confirmed essential facts are all covered");
   assert.deepEqual(judgment.metrics.C3Scope, C3_SCOPE);
@@ -637,7 +638,7 @@ test("C3: a verified plan in a scenario with no essential confirmed fact is not 
 
   const { judgment } = await runRow({ ...row, scenario });
 
-  assert.equal(judgment.run.evidenceStatus, "verified");
+  assert.equal(judgment.run.evidenceStatus, "facts_verified");
   assert.equal(judgment.metrics.C3, "not_assessable", "nothing essential is confirmed, so nothing can be thin");
 });
 

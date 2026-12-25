@@ -198,12 +198,15 @@ test("check_repair_readiness scores against the rubric and reports gaps", () => 
       tools: { status: "satisfied", required: ["screwdriver"], satisfied: ["screwdriver"], missing: [] },
       parts: { status: "satisfied", required: ["cabin filter"], satisfied: ["cabin filter"], missing: [] },
     },
-    evidenceStatus: "verified",
+    evidenceStatus: "facts_verified",
   });
 
-  assert.equal(readyResult.score, 100);
-  assert.equal(readyResult.level, "ready");
-  assert.deepEqual(readyResult.gaps, []);
+  // Everything the app can check is met. The one gap left is the procedure row,
+  // which it can never check for itself (PL-1).
+  assert.equal(readyResult.score, 90);
+  assert.equal(readyResult.level, "almost_ready");
+  assert.equal(readyResult.gaps.length, 1);
+  assert.match(readyResult.gaps[0], /complete procedure is not confirmed/i);
 
   const gapResult = checkRepairReadiness({
     tasks: [{ id: 1, title: "Replace timing chain", difficulty: "advanced", safetyFlags: [] }],
@@ -261,7 +264,7 @@ test("safety-critical work cannot be marked Ready + DIY without acknowledgment",
   assert.equal(checklist[0].owner, "Shop Recommended");
 });
 
-test("acknowledging safety-critical work unlocks Ready + DIY", () => {
+test("acknowledging safety-critical work earns its points and unlocks DIY, but not Ready", () => {
   const tasks = [
     {
       id: 1,
@@ -284,7 +287,7 @@ test("acknowledging safety-critical work unlocks Ready + DIY", () => {
       tools: { status: "satisfied", required: ["torque wrench"], satisfied: ["torque wrench"], missing: [] },
       parts: { status: "satisfied", required: ["brake pads"], satisfied: ["brake pads"], missing: [] },
     },
-    evidenceStatus: "verified",
+    evidenceStatus: "facts_verified",
   });
 
   const { checklist } = buildOwnerChecklist({
@@ -293,7 +296,9 @@ test("acknowledging safety-critical work unlocks Ready + DIY", () => {
     ackSafety: true,
   });
 
-  assert.equal(readiness.level, "ready");
+  assert.equal(readiness.rubric.find((item) => item.id === "safety_reviewed").met, true);
+  assert.equal(readiness.score, 90);
+  assert.equal(readiness.level, "almost_ready");
   assert.equal(checklist[0].owner, "DIY");
 });
 
@@ -444,7 +449,7 @@ test("runRepairPlannerAgent emits tool events and a server-rendered plan", async
   assert.equal(result.artifacts.citations.length, 1);
   assert.ok(result.artifacts.readiness);
   assert.ok(result.artifacts.evidence);
-  assert.ok(["verified", "partial", "not_found"].includes(result.evidenceStatus));
+  assert.ok(["facts_verified", "partial", "not_found"].includes(result.evidenceStatus));
   assert.ok(events.some((event) => event.type === "trace"));
   assert.equal(events.at(-1).type, "done");
 });
@@ -595,7 +600,7 @@ test("POST /api/repair-plan streams tool events and a server-rendered plan end-t
   assert.equal(textDeltas.length, 0, "no unvalidated model prose may cross the wire");
   assert.ok(doneEvent, "expected a done event");
   assert.equal(doneEvent.status, "completed");
-  assert.ok(["verified", "partial", "not_found"].includes(doneEvent.evidenceStatus));
+  assert.ok(["facts_verified", "partial", "not_found"].includes(doneEvent.evidenceStatus));
   assert.ok(doneEvent.text.length > 0, "the plan text ships in the done frame");
   assert.doesNotMatch(doneEvent.text, /54 Nm/, "ungrounded prose is not rendered");
   assert.ok(doneEvent.artifacts.citations.length >= 1);

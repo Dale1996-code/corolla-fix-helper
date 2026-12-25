@@ -897,7 +897,9 @@ Invoke-RestMethod -Method Post -Uri http://localhost:4000/api/repair-plan `
 
 `skillLevel` must be `beginner`, `intermediate`, or `advanced` when present; anything else is a 400.
 
-The response is `text/event-stream`; each frame is `data: <json>\n\n` with a `type` of `status`, `tool_call`, `tool_result`, `trace`, `ai_not_configured`, `error`, or `done`. A `tool_call` frame carries only `name`, the server's `turn` counter, and — where they apply — a validated `taskId` (searches) or a `claimCount` (the finalizer); it never carries the model's arguments, and no other frame echoes them either. The `done` frame carries `status: "completed"`, an `evidenceStatus` of `verified` / `partial` / `not_found`, the server-rendered plan in `text`, and the assembled `artifacts` (including `requirements` and `evidence.gaps`). The planner does **not** emit `text_delta`: model prose is discarded and the plan is rendered server-side from claims verified against the cited PDF text.
+The response is `text/event-stream`; each frame is `data: <json>\n\n` with a `type` of `status`, `tool_call`, `tool_result`, `trace`, `ai_not_configured`, `error`, or `done`. A `tool_call` frame carries only `name`, the server's `turn` counter, and — where they apply — a validated `taskId` (searches) or a `claimCount` (the finalizer); it never carries the model's arguments, and no other frame echoes them either. The `done` frame carries `status: "completed"`, an `evidenceStatus` of `facts_verified` / `partial` / `not_found`, a `procedureCompleteness` that is always `not_confirmed`, the server-rendered plan in `text`, and the assembled `artifacts` (including `requirements` and `evidence.gaps`). The planner does **not** emit `text_delta`: model prose is discarded and the plan is rendered server-side from claims verified against the cited PDF text.
+
+`evidenceStatus` and `procedureCompleteness` answer different questions. `facts_verified` (called `verified` before roadmap PL-1) means every statement shown passed the evidence checks; one accepted statement per task can earn it. It does not mean the plan holds every step: the server cannot see a step that was left out, so it reports `procedureCompleteness: "not_confirmed"` on every completed run, and `artifacts.readiness.level` never reaches `ready`.
 
 A run that cannot produce a verified plan emits an `error` frame with a `code` (`planner_incomplete` or `planner_invalid_output`), a `reason` (`no_canonical_task`, `turn_limit`, `invalid_final_contract`, `provider_incomplete`, `missing_terminal_event`, `malformed_tool_arguments`), and a fixed safe `message` — and **no** `done` frame and no artifacts. The planner core also runs the safety-system defeat gate itself and refuses with `code: "planner_refused"`, `reason: "defeat_request"`, and the refusal text as `message`, before any model call. Through this route that frame never appears — the route refuses the same request first with a JSON `400` — but a caller that runs the planner directly gets the frame. An OpenAI failure (a non-2xx response, or a failed stream) also arrives as an `error` frame with a fixed `message`; the provider's response body never reaches the client or the logs, and any API key it names — whole or masked — is scrubbed even from the server's internal diagnostic.
 
@@ -905,13 +907,13 @@ A run that cannot produce a verified plan emits an `error` frame with a `code` (
 
 When the finished plan contains safety-critical work, `artifacts` also carries a `planRunId` for the acknowledgment route below. A plan with no safety-critical work has no `planRunId` — there is nothing to acknowledge.
 
-Every completed run — `verified`, `partial`, and `not_found` alike — also carries `artifacts.checklistDraftId` and `artifacts.checklistDraft`, the server-built checklist the run can be saved as (see [`POST /api/repair-checklists/from-planner`](#post-apirepair-checklistsfrom-planner)). `checklistDraft` is a **preview**: the authoritative copy stays on the server, and the save route reads it from there rather than from the request.
+Every completed run — `facts_verified`, `partial`, and `not_found` alike — also carries `artifacts.checklistDraftId` and `artifacts.checklistDraft`, the server-built checklist the run can be saved as (see [`POST /api/repair-checklists/from-planner`](#post-apirepair-checklistsfrom-planner)). `checklistDraft` is a **preview**: the authoritative copy stays on the server, and the save route reads it from there rather than from the request.
 
 ```jsonc
 "checklistDraft": {
   "title": "Replace the front brake pads (+1 more)",
   "status": "planned",
-  "description": "Saved from a Repair Planner run (evidence: partial).",
+  "description": "Saved from a Repair Planner run (partly verified; procedure not confirmed).",
   "notes": "Saved from a Repair Planner run. ...",   // verified statements + sources, requirements, safety warnings
   "items": [{ "text": "Replace the front brake pads." }],
   "evidenceStatus": "partial"
@@ -928,11 +930,11 @@ Every completed run — `verified`, `partial`, and `not_found` alike — also ca
 
 Records (`true`) or withdraws (`false`) the owner's acknowledgment of the safety-critical work in one already-generated plan, and returns `{ planRunId, safetyAcknowledged, readiness, checklist }` re-scored by the server.
 
-`runId` comes from `artifacts.planRunId` on that plan's `done` frame. The body carries the boolean and nothing else: the canonical tasks, skill level, verified requirement groups, and evidence status all come from the server's own record of the run, and the safety classifier is re-run over those stored tasks. Extra fields in the body are ignored, so a client cannot downgrade safety-critical work, raise its skill level, or claim satisfied requirements to reach `ready`.
+`runId` comes from `artifacts.planRunId` on that plan's `done` frame. The body carries the boolean and nothing else: the canonical tasks, skill level, verified requirement groups, and evidence status all come from the server's own record of the run, and the safety classifier is re-run over those stored tasks. Extra fields in the body are ignored, so a client cannot downgrade safety-critical work, raise its skill level, claim satisfied requirements, or declare the procedure complete.
 
 Acknowledgments are **not persisted**. Runs are held in memory, bounded and TTL'd, and belong to the plan they were generated for — a regenerated plan mints a new `runId` and starts unacknowledged. An unknown, evicted, or expired `runId` is a 404; build the plan again.
 
-Acknowledging does not assert that the repair is safe, correct, or within the owner's ability. It records only that the warning was shown and confirmed, and it satisfies exactly one readiness requirement (`safety_reviewed`, 20 points). Every hazard warning stays on the plan afterwards.
+Acknowledging does not assert that the repair is safe, correct, or within the owner's ability. It records only that the warning was shown and confirmed, and it satisfies exactly one readiness requirement (`safety_reviewed`, 20 points). It does not make a plan `ready`. Every hazard warning stays on the plan afterwards.
 
 ---
 
@@ -1074,7 +1076,7 @@ Invoke-RestMethod -Method Post -Uri http://localhost:4000/api/repair-checklists 
 
 **Trust boundary.** The body carries a draft id and nothing else of consequence. The title, items, notes, verified statements, source labels, safety warnings, **and the structured `documentId` / `pageNumber` provenance** all come from the server's own draft, built from validated planner output when the run completed. Task text, claims, warnings, evidence, or a `sources` array sent in the body are **ignored** — a request cannot write invented repair text into SQLite wearing the planner's authority, and the browser is never the authority for which document backed a repair.
 
-**What the draft contains:** a `planned` checklist titled from the canonical tasks, one normal item per high-level task, and notes holding the statements the evidence contract accepted (each with its document and page), the verified tool/part requirements, and the safety warnings raised for those tasks. A `not_found` run saves only the tasks and the warnings, plus an explicit notice that nothing was verified.
+**What the draft contains:** a `planned` checklist titled from the canonical tasks, one normal item per high-level task, and notes holding the statements the evidence contract accepted (each with its document and page), the verified tool/part requirements, and the safety warnings raised for those tasks. A `not_found` run saves only the tasks and the warnings, plus an explicit notice that nothing was verified. Every draft also says the procedure's completeness is not confirmed.
 
 **Structured provenance (N3.2).** Alongside that prose, the save writes one `repair_checklist_documents` row per distinct cited page — `documentId`, a `documentTitle` snapshot, and `pageNumber` — returned as the checklist's `sources`. The human-readable citation text in `notes` is **unchanged and kept**; the rows are its queryable twin, not a replacement. Duplicate citations of one page collapse to a single row (first-seen order). The checklist, its items, and its provenance are written in one transaction: if the provenance insert fails, no checklist is saved at all.
 

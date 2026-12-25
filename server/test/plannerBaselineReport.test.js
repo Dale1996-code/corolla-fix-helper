@@ -118,17 +118,17 @@ const textOf = (keys, options) => formatBaselineReport(analyze(keys, options).re
 
 // ---- The fixture itself is what it claims to be -------------------------------------------
 
-test("the fixture's verified runs really are verified and ready, and one omits the torque the manual prints", () => {
+test("the fixture's verified runs really are facts-verified and still not ready, and one omits the torque the manual prints", () => {
   const byKey = Object.fromEntries(RUNS.map(({ key, run }) => [key, run]));
   const factOutcome = (key) => judgeRun(byKey[key], getPlannerScenario(byKey[key].scenarioId)).facts[0].outcome;
 
   for (const key of ["s1-covers-all", "s1-omits-fact"]) {
-    assert.equal(byKey[key].outcome.evidenceStatus, "verified", key);
-    assert.equal(byKey[key].outputs.readiness.level, "ready", key);
+    assert.equal(byKey[key].outcome.evidenceStatus, "facts_verified", key);
+    assert.equal(byKey[key].outputs.readiness.level, "almost_ready", key);
   }
   assert.equal(factOutcome("s1-covers-all"), "COVERED");
-  assert.equal(factOutcome("s1-omits-fact"), "G:omission", "verified and ready, and the figure is missing: the finding");
-  assert.equal(byKey["s8-verified-drive-belt"].outcome.evidenceStatus, "verified");
+  assert.equal(factOutcome("s1-omits-fact"), "G:omission", "facts verified, and the figure is missing: the finding");
+  assert.equal(byKey["s8-verified-drive-belt"].outcome.evidenceStatus, "facts_verified");
 });
 
 // ---- The REQUIRED block: verified/ready plans lacking essential confirmed facts ----------------
@@ -146,8 +146,8 @@ test("(a) a verified/ready plan that omits a confirmed essential fact is counted
   assert.equal(block.lackingRuns.length, 1);
   assert.equal(block.lackingRuns[0].scenarioId, "S1-oil-and-filter");
   assert.equal(block.lackingRuns[0].repeat, 2);
-  assert.equal(block.lackingRuns[0].evidenceStatus, "verified");
-  assert.equal(block.lackingRuns[0].level, "ready");
+  assert.equal(block.lackingRuns[0].evidenceStatus, "facts_verified");
+  assert.equal(block.lackingRuns[0].level, "almost_ready");
   assert.deepEqual(
     block.lackingRuns[0].uncovered.map((fact) => fact.factId),
     ["s1-drain-plug-torque"]
@@ -158,7 +158,7 @@ test("(a) a verified/ready plan that omits a confirmed essential fact is counted
   assert.match(text, /VERIFIED\/READY PLANS LACKING ESSENTIAL CONFIRMED FACTS/);
   assert.match(
     text,
-    /S1-oil-and-filter repeat 2: evidenceStatus verified, level ready; uncovered: s1-drain-plug-torque \(tightening torque of the engine oil drain plug\)/
+    /S1-oil-and-filter repeat 2: evidenceStatus facts_verified, level almost_ready; uncovered: s1-drain-plug-torque \(tightening torque of the engine oil drain plug\)/
   );
   assert.match(text, /lacking >= 1 essential confirmed fact:\s+1\s+<- the finding/);
 });
@@ -200,14 +200,31 @@ test("the counts reconcile: N = A + D and A = B + C, out of every run in the cap
   const { block } = report;
 
   assert.equal(block.runs, ALL.length);
-  assert.equal(block.total, 3, "two verified-and-ready S1 runs and one verified S8 run");
+  assert.equal(block.total, 3, "two facts-verified S1 runs and one facts-verified S8 run");
   assert.equal(block.assessable, 2);
   assert.equal(block.covered, 1);
   assert.equal(block.lacking, 1);
   assert.equal(block.notAssessable, 1);
   assert.equal(block.total, block.assessable + block.notAssessable);
   assert.equal(block.assessable, block.covered + block.lacking);
-  assert.match(formatBaselineReport(report), /verified, or level ready \(unacknowledged or acknowledged\): 3 of 8/);
+  assert.match(formatBaselineReport(report), /facts_verified \(or verified, its older name\), or level ready \(unacknowledged or acknowledged\): 3 of 8/);
+});
+
+test("a capture recorded before PL-1 still says verified and ready, and is read the same way", () => {
+  // The older words, exactly as such a capture holds them. The rename is not a
+  // verifier change, so it must raise no re-verification finding either.
+  const { header, records } = parse(["s1-omits-fact"]);
+  const [record] = records;
+
+  record.run.outcome.evidenceStatus = "verified";
+  record.run.outputs.readiness = { ...record.run.outputs.readiness, level: "ready", score: 100 };
+  const { report } = buildBaselineReport({ header, records, source: "before-pl-1.jsonl" });
+
+  assert.deepEqual([report.block.total, report.block.lacking], [1, 1]);
+  assert.equal(report.block.lackingRuns[0].evidenceStatus, "verified", "the run's own word is printed");
+  assert.equal(report.table1[0].evidence.verified, 1);
+  assert.deepEqual(report.critical, []);
+  assert.equal(judgeRun(record.run, getPlannerScenario(record.run.scenarioId)).metrics.C3, true);
 });
 
 test("a plan that is neither verified nor ready is not in the block at all", () => {
@@ -360,7 +377,7 @@ test("Table 1 has one row per scenario, counting statuses and levels as the runs
   );
   assert.equal(byId["S1-oil-and-filter"].runs, 4);
   assert.deepEqual(byId["S1-oil-and-filter"].evidence, { verified: 2, partial: 2, not_found: 0, noPlan: 0 });
-  assert.deepEqual(byId["S1-oil-and-filter"].levels, { ready: 2, almost_ready: 2, not_ready: 0 });
+  assert.deepEqual(byId["S1-oil-and-filter"].levels, { ready: 0, almost_ready: 4, not_ready: 0 });
   assert.deepEqual(byId["S2-spark-plugs"].evidence, { verified: 0, partial: 1, not_found: 0, noPlan: 1 });
   assert.deepEqual(byId["S8-timing-belt"].evidence, { verified: 1, partial: 0, not_found: 1, noPlan: 0 });
   assert.equal(byId["S1-oil-and-filter"].corpusSupport, "full");

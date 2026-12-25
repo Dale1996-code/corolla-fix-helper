@@ -42,7 +42,7 @@ const BRAKE_TASK = {
 };
 
 // Requirement groups that already satisfy tools, parts, and skill, so the ONLY
-// thing standing between this plan and Ready is the acknowledgment.
+// unmet rows are the acknowledgment and the procedure row nobody can earn (PL-1).
 const SATISFIED_REQUIREMENTS = {
   tools: { status: "satisfied", required: ["torque wrench"], satisfied: ["torque wrench"], missing: [] },
   parts: { status: "satisfied", required: ["brake pads"], satisfied: ["brake pads"], missing: [] },
@@ -60,7 +60,7 @@ function seedRun(planRuns, { tasks = [BRAKE_TASK], requirements = SATISFIED_REQU
     tasks,
     skillLevel: "beginner",
     requirements,
-    evidenceStatus: "verified",
+    evidenceStatus: "facts_verified",
   });
 }
 
@@ -202,7 +202,8 @@ test("acknowledging a safety-critical run satisfies the safety rubric row and re
     before.body.readiness.score + safetyRow.points,
     "the score moves by exactly the safety row's points -- nothing is hard-coded"
   );
-  assert.equal(after_.body.readiness.level, "ready");
+  // Acknowledging a hazard says nothing about missing steps (PL-1).
+  assert.equal(after_.body.readiness.level, "almost_ready");
   assert.equal(after_.body.checklist[0].owner, "DIY");
 });
 
@@ -273,7 +274,8 @@ test("the client cannot make a server-classified safety-critical task non-critic
       tasks: [{ id: 1, title: "Wash the car", system: "General", difficulty: "beginner" }],
       skillLevel: "advanced",
       requirements: SATISFIED_REQUIREMENTS,
-      evidenceStatus: "verified",
+      evidenceStatus: "facts_verified",
+      procedureCompleteness: "confirmed",
       readiness: { score: 100, level: "ready", safetyCritical: false },
       safetyCritical: false,
       safetyAcknowledged: true,
@@ -288,6 +290,11 @@ test("the client cannot make a server-classified safety-critical task non-critic
   assert.equal(response.body.readiness.safetyAcknowledged, false);
   assert.equal(response.body.readiness.skillLevel, "beginner");
   assert.notEqual(response.body.readiness.level, "ready");
+  assert.equal(
+    response.body.readiness.rubric.find((item) => item.id === "procedure_confirmed").met,
+    false,
+    "a client cannot declare the procedure complete"
+  );
   assert.equal(response.body.checklist[0].task, "Replace front brake pads");
   assert.equal(response.body.checklist[0].owner, "Shop Recommended");
 });
