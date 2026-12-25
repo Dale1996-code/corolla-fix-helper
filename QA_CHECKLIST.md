@@ -148,12 +148,14 @@ Check:
 - The prioritized plan appears when the run finishes (it does not stream in
   progressively — model prose is discarded and the plan is rendered by the
   server from verified claims).
-- An evidence banner reads `Verified against your documents`, `Partly verified`,
-  or `Not found in your documents`, with any gaps listed beneath it.
+- An evidence banner reads `Facts verified`, `Partly verified`, or `Not found in
+  your documents`, with any gaps listed beneath it. Every plan also reads
+  `Procedure not confirmed` beside it.
+- No plan reads `Ready`: the "Complete procedure confirmed" row is never met.
 - With no PDFs uploaded, the run reports `Not found in your documents` and
   `Not ready` rather than a confident-looking plan.
 - Readiness, owner checklist, extracted tasks, handoff drafts, and sources cards appear when finished.
-- A brief for wheel, tire, lug-nut, CV-axle, hub-bearing, exhaust, oxygen-sensor, or steering-wheel-removal work shows a safety warning that names the hazard, and the plan is not rated Ready until you acknowledge it.
+- A brief for wheel, tire, lug-nut, CV-axle, hub-bearing, exhaust, oxygen-sensor, or steering-wheel-removal work shows a safety warning that names the hazard, and the "Safety-critical work acknowledged" points are not awarded until you acknowledge it.
 - Source cards open the matching document page.
 - **Save as repair checklist** appears on every finished plan, including a
   `Not found in your documents` one, and previews the exact title, item list,
@@ -309,7 +311,7 @@ Check:
   above it; "use Clear filters" with that button in the filter bar).
 - No screen shows a raw stored value: extraction status reads "Not attempted",
   planner difficulty reads "Intermediate", and the planner's activity log reads
-  "Found 1 task." and "Readiness 80/100 (Almost ready)."
+  "Found 1 task." and "Readiness 50/100 (Almost ready)."
 - Labels still fit their controls at phone width, with no new wrapping.
 
 ## 14. Build And Tests

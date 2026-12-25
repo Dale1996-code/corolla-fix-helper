@@ -1,5 +1,5 @@
 import { normalizeText } from "../../utils/text.js";
-import { CLAIM_KINDS } from "./repairPlanEvidenceContract.js";
+import { CLAIM_KINDS, PROCEDURE_CONFIRMED, PROCEDURE_NOT_CONFIRMED } from "./repairPlanEvidenceContract.js";
 // The safety rubric lives in its own module so the "is this safety critical"
 // keyword list and the "which warnings apply" rule table stay in sync.
 import { classifyRepairTask } from "../safetyClassifier.js";
@@ -601,6 +601,10 @@ function resolveTaskSafety(task) {
  * arrives its status already encodes that answer. Callers may still pass
  * `availableTools` / `availableParts` — they are ignored.
  *
+ * `procedureCompleteness` must be exactly "confirmed" for `ready`; anything
+ * else, including leaving it out, counts as not confirmed. No production caller
+ * can supply "confirmed" today, so `ready` is unreachable in the app (PL-1).
+ *
  * `tasks` is read-only here — accepted as `readonly` so a frozen, server-held
  * task list can be re-scored without being copied.
  *
@@ -608,6 +612,7 @@ function resolveTaskSafety(task) {
  *   tasks?: readonly any[], skillLevel?: string, ackSafety?: boolean,
  *   requirements?: { tools: any, parts: any } | null,
  *   evidenceStatus?: string | null,
+ *   procedureCompleteness?: string,
  * }} [args]
  */
 export function checkRepairReadiness({
@@ -616,7 +621,9 @@ export function checkRepairReadiness({
   ackSafety = false,
   requirements = null,
   evidenceStatus = null,
+  procedureCompleteness = PROCEDURE_NOT_CONFIRMED,
 } = {}) {
+  const procedureConfirmed = procedureCompleteness === PROCEDURE_CONFIRMED;
   const normalizedSkill = SKILL_RANK[skillLevel] ? skillLevel : "beginner";
   const skillRank = SKILL_RANK[normalizedSkill];
   const toolGroup = requirements?.tools || { status: "unknown", required: [], missing: [] };
@@ -648,13 +655,13 @@ export function checkRepairReadiness({
     {
       id: "tools_available",
       label: "Required tools verified and on hand",
-      points: 25,
+      points: 20,
       met: toolsReady,
     },
     {
       id: "parts_available",
       label: "Required parts verified and on hand",
-      points: 25,
+      points: 20,
       met: partsReady,
     },
     {
@@ -670,6 +677,12 @@ export function checkRepairReadiness({
       // Only earned when there is no safety-critical work, or the owner has
       // explicitly acknowledged the risk. Listing tools/parts does not count.
       met: hasTasks && (!hasSafetyCritical || safetyAcknowledged),
+    },
+    {
+      id: "procedure_confirmed",
+      label: "Complete procedure confirmed",
+      points: 10,
+      met: hasTasks && procedureConfirmed,
     },
   ];
 
@@ -705,6 +718,12 @@ export function checkRepairReadiness({
     );
   }
 
+  if (!procedureConfirmed) {
+    gaps.push(
+      "The complete procedure is not confirmed. The app cannot tell whether any steps are missing, so read the full procedure in your manuals."
+    );
+  }
+
   let level = "not_ready";
   if (score >= 80) {
     level = "ready";
@@ -724,6 +743,13 @@ export function checkRepairReadiness({
   if (evidenceStatus === "not_found") {
     level = "not_ready";
   } else if (evidenceStatus === "partial" && level === "ready") {
+    level = "almost_ready";
+  }
+
+  // Checked facts are not a complete procedure (PL-1). A rule of its own rather
+  // than a consequence of the points above, so re-weighting the rubric can never
+  // make `ready` reachable again by accident.
+  if (!procedureConfirmed && level === "ready") {
     level = "almost_ready";
   }
 

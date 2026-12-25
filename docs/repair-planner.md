@@ -68,9 +68,10 @@ safety-critical work starts as `Shop Recommended`.
 ### Safety acknowledgment
 
 The readiness rubric charges 20 points for "Safety-critical work acknowledged"
-and refuses to report `ready` without it. That requirement used to have no
-control anywhere that could satisfy it, so a safety-critical plan could never
-reach Ready. The owner now supplies it **after** reading the plan:
+and the owner supplies it **after** reading the plan. Acknowledging earns those
+points and moves the checklist off `Shop Recommended`; it does not make a plan
+`ready`, because it says nothing about missing steps (see
+[Procedure completeness](#procedure-completeness)):
 
 - A completed run whose readiness is `safetyCritical` is recorded in
   `planRunStore.js` (in memory, bounded, TTL'd — never SQLite) and its
@@ -96,7 +97,7 @@ reach Ready. The owner now supplies it **after** reading the plan:
 ### Saving a plan as a repair checklist
 
 A finished plan is a good starting point for a checklist the owner actually
-works from, so **every** completed run — `verified`, `partial`, and `not_found`
+works from, so **every** completed run — `facts_verified`, `partial`, and `not_found`
 alike — can be saved as one. The mechanism is the same trust boundary as the
 acknowledgment above, for the same reason: a saved checklist is a **durable
 SQLite record**, and if its text arrived from the browser then a tampered
@@ -121,6 +122,8 @@ planner's authority.
   warnings for those tasks. A `not_found` run saves the tasks and warnings plus
   an explicit notice that nothing was verified — an honest empty result is still
   worth keeping.
+- **Every draft** also says `Procedure completeness: not confirmed`, whatever the
+  evidence status, because the saved checklist outlives the page that said so.
 - **Also in the draft since N3.2:** `sources`, the *structured* twin of those
   citations — `documentId` + `documentTitle` snapshot + `pageNumber`, deduplicated
   first-seen. The prose citation stays; this is what a query can follow. It is
@@ -287,25 +290,52 @@ two parts apart when both share a word with the task.
 
 | Status | Meaning |
 | --- | --- |
-| `verified` | Every canonical task is covered, every displayed claim passed, and both requirement groups resolved |
+| `facts_verified` | Every canonical task is covered, every displayed claim passed, and both requirement groups resolved |
 | `partial` | At least one accepted claim, but some task, clause, or requirement is unresolved |
 | `not_found` | No technical claim was accepted. An empty `claims` array can only ever be this |
 
-`verified` describes **this run**, not the manuals: it means every displayed
-statement passed the checks, not that the uploaded PDFs cover the whole repair.
+`facts_verified` describes **this run's statements**, not the manuals or the
+repair: every displayed statement passed the checks. One accepted statement per
+task is enough to earn it, so it is never read as "the procedure is complete".
+It was called `verified` until roadmap PL-1; captures recorded before then still
+hold the old word, and the baseline report and judge read both.
+
+### Procedure completeness
+
+Every completed run also carries `procedureCompleteness`, separate from the
+evidence status, and its value is always `not_confirmed` (roadmap PL-1, settling
+decision D6 of `planner-eval-spec.md`). The checks above prove that a statement
+is printed on a page. They cannot see a step that was left out, so completeness
+is never inferred from claim counts, task coverage, or step numbers.
+
+- The page shows it beside the evidence status, on every plan: `Procedure not
+  confirmed`, with "The app cannot tell whether any steps are missing, so read
+  the full procedure in your manuals before starting."
+- `checkRepairReadiness` reaches `ready` only when it is passed exactly
+  `"confirmed"`. Nothing in the app can pass that, so **no plan reads `ready`
+  today**. The acknowledgment route ignores it in a request body.
+- The measured case that prompted this (one procedure step of four, plus grounded
+  "no tools" and "no parts" statements) used to read `verified`, 100, `ready`. It
+  now reads `facts_verified`, `not_confirmed`, 90, `almost_ready`
+  (`server/test/plannerProcedureCompleteness.test.js`).
+
+A control for an owner who has read the cited pages to confirm completeness is a
+possible later step. It is not built.
 
 ### Readiness rubric
 
 | Item | Points | Met when |
 | --- | --- | --- |
-| Required tools verified and on hand | 25 | Every verified `required_tool` name is owned per the inventory rule below, or a cited procedure states none are required |
-| Required parts verified and on hand | 25 | Same rule for `required_part` |
+| Required tools verified and on hand | 20 | Every verified `required_tool` name is owned per the inventory rule below, or a cited procedure states none are required |
+| Required parts verified and on hand | 20 | Same rule for `required_part` |
 | Skill matches difficulty | 30 | Canonical tasks exist and none is rated above the stated skill level |
 | Safety-critical work acknowledged | 20 | Canonical tasks exist and none is safety-critical (acknowledgment is server-owned `false`) |
+| Complete procedure confirmed | 10 | Never today: nothing in the app can confirm it (see above) |
 
 Score ≥ 80 → `ready`, ≥ 50 → `almost_ready`, otherwise `not_ready`, with hard
 caps: `not_found` → `not_ready`; `partial` → at most `almost_ready`;
-unacknowledged safety-critical work → at most `almost_ready`; no canonical task
+unacknowledged safety-critical work → at most `almost_ready`; procedure not
+confirmed (every plan today) → at most `almost_ready`; no canonical task
 → 0 / `not_ready`.
 
 Inventory matching is whole-word, with no fuzzy or embedding guesses, because a
@@ -338,7 +368,7 @@ one `data: <json>\n\n` frame. Event types:
 | `trace` | A finished tracing span (observability) |
 | `ai_not_configured` | No `OPENAI_API_KEY` is set; the run stops gracefully |
 | `error` | The run failed (`code`, `reason`, fixed `message`) |
-| `done` | Final event with `status`, `evidenceStatus`, the server-rendered `text`, and assembled `artifacts` (including `checklistDraft` / `checklistDraftId`, and `planRunId` when the plan is safety-critical) |
+| `done` | Final event with `status`, `evidenceStatus`, `procedureCompleteness`, the server-rendered `text`, and assembled `artifacts` (including `checklistDraft` / `checklistDraftId`, and `planRunId` when the plan is safety-critical) |
 
 `text_delta` remains in the documented protocol but **the planner no longer
 emits it**. Model prose is discarded, including prose emitted before a tool
@@ -546,8 +576,9 @@ stream errors, the server cannot reach the OpenAI API (check network egress).
 
 Agent behavior:
 
-- [ ] A detailed brief (symptom + tools + parts) yields a `ready` or
-      `almost_ready` readiness score with no false gaps.
+- [ ] A detailed brief (symptom + tools + parts) yields an
+      `almost_ready` readiness score with no false gaps, and says its procedure
+      is not confirmed. No plan reads `ready`.
 - [ ] A brief too vague to name a part or symptom fails with `no_canonical_task`
       and its fixed message, rather than planning a placeholder task. (The plan
       never asks follow-up questions: its text is rendered from verified claims,

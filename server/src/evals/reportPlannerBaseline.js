@@ -22,6 +22,9 @@
 // block asks the question the planner's labels cannot answer: of the plans that
 // carry those words, how many omit a confirmed essential fact? Rules, from the spec:
 //
+//   - `verified` here means `facts_verified`, its name since PL-1; a capture made
+//     before then says `verified`, and the block counts both. `ready` cannot be
+//     reached any more, so only an older capture can carry it;
 //   - a run counts if EITHER `verified` or `ready` applies (ready in either
 //     acknowledgment state), and its own words are printed, never re-labelled;
 //   - C is printed even when it is 0;
@@ -34,7 +37,7 @@
 // stand behind.
 
 import { estimateSpend } from "./plannerCaptureSession.js";
-import { judgeRun, reconcileFactLedger } from "./plannerJudge.js";
+import { isFactsVerifiedStatus, judgeRun, reconcileFactLedger } from "./plannerJudge.js";
 import { SCENARIO_SET_VERSION, getPlannerScenario, isScorable } from "./plannerScenarios.js";
 
 /** The report would not be trustworthy, so it was not built. */
@@ -182,7 +185,9 @@ export function buildBaselineReport({
     for (const { record } of entries) {
       const status = record.run.outcome?.evidenceStatus;
 
-      if (status === "verified" || status === "partial" || status === "not_found") {
+      if (isFactsVerifiedStatus(status)) {
+        evidence.verified += 1;
+      } else if (status === "partial" || status === "not_found") {
         evidence[status] += 1;
       } else {
         evidence.noPlan += 1;
@@ -371,7 +376,7 @@ function buildBlock(perRun) {
     const levelAcknowledged = acknowledgedLevelOf(record);
 
     // Either word applies. The planner's own words are used, never re-labelled.
-    if (!(evidenceStatus === "verified" || level === "ready" || levelAcknowledged === "ready")) {
+    if (!(isFactsVerifiedStatus(evidenceStatus) || level === "ready" || levelAcknowledged === "ready")) {
       continue;
     }
     block.total += 1;
@@ -438,7 +443,7 @@ function renderBlock(block) {
   const row = (label, value, suffix = "") => `${label.padEnd(width)}${value}${suffix}`;
   const lines = [
     "VERIFIED/READY PLANS LACKING ESSENTIAL CONFIRMED FACTS",
-    `  runs with evidenceStatus verified, or level ready (unacknowledged or acknowledged): ${block.total} of ${block.runs}`,
+    `  runs with evidenceStatus facts_verified (or verified, its older name), or level ready (unacknowledged or acknowledged): ${block.total} of ${block.runs}`,
     row("    assessable (>= 1 essential confirmed fact exists for the scenario):", block.assessable),
     row("      covered every essential confirmed fact:", block.covered),
   ];
@@ -675,7 +680,7 @@ function renderBody(report) {
     "### How to read this report",
     "",
     `- ${report.identity.repeats ?? "An unknown number of"} repeat(s) per scenario, ${report.runCount} ${plural(report.runCount, "run")} in all. Where repeats differ the cell shows min .. max (med). This baseline is a characterization, not a statistical estimate.`,
-    "- `verified`, `ready`, and a long plan are the planner's own labels. They are not quality words here: quality is read against the confirmed facts only.",
+    "- `facts_verified` (`verified` in older captures), `ready`, and a long plan are the planner's own labels. They are not quality words here: quality is read against the confirmed facts only.",
     "- A rejection rate is never shown without the false acceptances and false rejections beside it. Fewer rejections is not an improvement unless the critical findings and the false acceptances did not rise.",
     report.unscored.cells === 0
       ? "- No cell is unscored."
