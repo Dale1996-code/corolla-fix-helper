@@ -541,17 +541,16 @@ the owner's library: of 1,884 claims on 183 real quotes, wrong-unit accepts went
 correct claim was newly rejected, and 37,686 planner fragments were unchanged (see the
 [iteration log](evals/ask-rag-iteration-log.md)). It does not measure how often a model writes such
 a claim: no Ask capture was replayed.
-*Remaining before N4 is done:* one owner decision and one reviewed change.
+*Remaining before N4 is done:* compound claims, which needs its own reviewed change.
 
-- **N4-U9 — rows the unit-column reader cannot place (safety-relevant): fails closed, permanent approach
-  to be decided.** Where a row prints fewer or more numbers than its header has units, two rows run
-  together with no label, a range or tolerance touches the row, the header prints a unit twice, or the
+- **N4-U9 — rows the unit-column reader cannot place (safety-relevant): done, December 2026.** Where a row prints fewer or more numbers than its header has units, two rows run
+  together with no label, a range or tolerance touches the row, the whole header is printed twice, or the
   chunk prints the quote twice with different units after it, a number now verifies in no header unit
   (owner decision, 2026-12-11). Measured on a snapshot of the library: of 334 table claims newly refused,
   259 were wrong and 75 correct; no self-quoting sentence and none of 250 saved Ask verdicts changed
   (see the [iteration log](evals/ask-rag-iteration-log.md)). 26 of the 75 are on two active specification
-  pages whose header repeats each unit side by side. *Open:* reading that one layout recovered all 26 in
-  a scratch variant with no wrong claim accepted. Decide between keeping the refusal and reading it.
+  pages whose header repeats each unit side by side; that layout is now read (owner decision, 2026-12-25;
+  three or more different units only), which recovered all 26 with no wrong claim accepted.
 - **Compound claims** — one decision: multi-specification claims, where one subject is derived per
   claim (described in the known limitations above).
 *What it still does not cover:* claim shapes with no parsable head noun keep the numeric

@@ -999,6 +999,8 @@ function headerUnitsIn(text) {
 // between them, then, up to the next such run, rows whose numbers stand one
 // space-separated run apiece. A run of exactly as many bare numbers as the
 // header has units is a row, and its i-th number is printed in the i-th unit.
+// A header repeating each unit side by side counts as one of each
+// (collapseRepeatedUnits).
 // Anything else -- a row printing fewer or more numbers (an omitted column, a
 // footnoted extra cell, a label ending in a number), two rows with no label
 // between them, a range or a unit-bearing figure among the cells -- cannot be
@@ -1020,6 +1022,38 @@ const TABLE_CELL_JOINER_REGEX = /^\s*(?:[-–—~/±+]|\+\s*\/\s*-?|to|and|or)\s
  */
 export function unitColumnCells(text) {
   return unitTableNumbers(text).filter((cell) => cell.unit !== null);
+}
+
+/**
+ * A header whose every unit is repeated side by side the same number of times
+ * ("N*m N*m kgf*cm kgf*cm ft.*lbf ft.*lbf": one merged cell per unit in the
+ * page's text layer), as one unit per group; any other run unchanged. Each
+ * group keeps its LAST unit, so the run still ends where the header does.
+ *
+ * Only for three or more different units. Under "N*m N*m ft.*lbf ft.*lbf" a row
+ * of two numbers may as well be the two N*m columns with the others left empty.
+ *
+ * @template {{ unit: string }} T
+ * @param {T[]} run
+ * @returns {T[]}
+ */
+function collapseRepeatedUnits(run) {
+  /** @type {T[][]} */
+  const groups = [];
+
+  for (const unit of run) {
+    const group = groups[groups.length - 1];
+
+    if (group && sameUnit(group[0].unit, unit.unit)) {
+      group.push(unit);
+    } else {
+      groups.push([unit]);
+    }
+  }
+
+  const evenly = groups.every((group) => group.length === groups[0].length);
+
+  return groups.length >= 3 && evenly ? groups.map((group) => group[group.length - 1]) : run;
 }
 
 /**
@@ -1070,7 +1104,7 @@ function unitTableNumbers(text) {
     return [];
   }
 
-  const headers = runs.filter(
+  const headers = runs.map(collapseRepeatedUnits).filter(
     (run) =>
       run.length >= 2 &&
       run.every((unit, index) => run.slice(index + 1).every((other) => !sameUnit(unit.unit, other.unit)))

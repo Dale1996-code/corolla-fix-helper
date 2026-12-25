@@ -112,6 +112,32 @@ test("a row that cannot be placed verifies in no header unit, right or wrong (N4
   }
 });
 
+test("a header repeating each of three or more units side by side is read as one column per unit", () => {
+  const header = "Part tightened N*m N*m N*m kgf*cm kgf*cm kgf*cm ft.*lbf ft.*lbf ft.*lbf";
+
+  assert.deepEqual(cellsOf(`${header} Drain plug 37 377 27 Filter cap 25 255 18`), [
+    "37 N*m",
+    "377 kgf*cm",
+    "27 ft.*lbf",
+    "25 N*m",
+    "255 kgf*cm",
+    "18 ft.*lbf",
+  ]);
+});
+
+test("a repeated header that leaves the columns in doubt is not read, and nothing under it verifies", () => {
+  for (const [what, text] of [
+    // 37 and 40 may be the two N*m columns with the ft*lbf ones left empty.
+    ["only two different units", "Part tightened N*m N*m ft.*lbf ft.*lbf Drain plug 37 40"],
+    ["units repeated unevenly", "Part tightened N*m N*m kgf*cm ft.*lbf Drain plug 37 377 27"],
+    ["the whole header repeated", "Part tightened N*m kgf*cm ft.*lbf N*m kgf*cm ft.*lbf Drain plug 37 377 27"],
+    ["a number for every printed column", "Part tightened N*m N*m kgf*cm kgf*cm ft.*lbf ft.*lbf Drain plug 37 40 377 408 27 30"],
+  ]) {
+    assert.deepEqual(unitColumnCells(text), [], what);
+    assert.equal(verify("The drain plug torque is 37 N*m.", text), "numeric_anomaly", what);
+  }
+});
+
 test("a number after a later header unit is not under the first header, and is not placed either", () => {
   const quote = `${HEADER} Drain plug 37 377 27 Torque N*m Filter cap 25 255 18`;
 

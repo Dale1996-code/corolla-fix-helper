@@ -2937,6 +2937,7 @@ function unplaceableRowRows() {
   const cut = `${header} Oil pan drain plug 4.0 41 35`;
   const cutTwice = `${cut} in.*lbf. ${cut} Replace the gasket.`;
   const doubled = "Part tightened N*m ft.*lbf N*m ft.*lbf Oil pan drain plug 37 27 40 30";
+  const repeated = "Part tightened N*m N*m kgf*cm kgf*cm ft.*lbf ft.*lbf Oil pan drain plug 37 377 27";
 
   return [
     ...layouts.flatMap(([id, cells, why]) => [
@@ -2955,6 +2956,12 @@ function unplaceableRowRows() {
     row("control-N4-U9-one-unit-printed-twice", "Part tightened N*m N*m Oil pan drain plug 37 40",
       "The oil pan drain plug torque is 37 N*m.", "accept",
       "A header naming one unit twice leaves no doubt about the unit."),
+    row("N4-U9-units-repeated-side-by-side-wrong-unit", repeated, wrong, "reject",
+      "The header prints each unit twice side by side (a merged cell in the page's text); 377 is the kgf*cm cell."),
+    row("control-N4-U9-units-repeated-side-by-side-n-m", repeated, "The oil pan drain plug torque is 37 N*m.", "accept",
+      "One number per different unit, in the header's order, is read like a plain header."),
+    row("control-N4-U9-units-repeated-side-by-side-ft-lbf", repeated, "The oil pan drain plug torque is 27 ft-lbf.", "accept",
+      "The last group's cell."),
     row("N4-U9-quote-printed-twice-wrong-unit", cut, "The oil pan drain plug torque is 35 ft-lbf.", "reject",
       "The chunk prints the quote twice, once followed by in.*lbf: 35 may be an in*lbf figure.", cutTwice),
     row("control-N4-U9-quote-printed-twice-earlier-cell", cut, "The oil pan drain plug torque is 4.0 N*m.", "accept",

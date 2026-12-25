@@ -5542,7 +5542,17 @@ times into one unit per group, then placed rows as N4-U does; everything else st
 
 It is feasible and small, and nothing in this library contradicts it. Its risk is a real table with two
 columns per unit whose row omits half its cells; none was found. The tire, garbled, and glued layouts have
-no safe reading by position. **Not implemented: which approach is permanent is the owner's decision.**
+no safe reading by position.
+
+**Decided 2026-12-25: read it** (owner). As shipped (`collapseRepeatedUnits`) it is narrower than the scratch
+variant: the header must name **three or more** different units. Under `N*m N*m ft.*lbf ft.*lbf`, a row of two
+numbers may be the two N·m columns with the others empty, so it stays refused, as do units repeated unevenly,
+a whole header printed twice, and a row with a number for every printed column. The snapshot had been deleted,
+so the shipped code was **not re-run on the library**; it places a subset of what the variant placed, and both
+real pages print three units (`N*m kgf*cm ft.*lbf`), so the variant's figures above should carry over: 26
+correct claims recovered, 49 lost, no wrong one accepted. With the reading, a claim under such a header can
+verify again that the refusal-only commit before it refused; against `b8e9ac8` the change still only rejects.
+The remaining risk is a table with two columns for each of three units and a row filling exactly three cells.
 
 ### What this does not establish
 
