@@ -6,6 +6,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Local-first repair workspace for a single vehicle (2009 Toyota Corolla LE 1.8L). React/Vite frontend, Express backend, SQLite via Node's built-in `node:sqlite` (hence the hard requirement **Node >=24 <25**), and a local uploads folder for PDFs. No login, no cloud sync, no multi-vehicle support, no vector database — keep changes inside that scope (see `AGENTS.md` and `docs/architecture.md`).
 
+## Development Principles
+
+- **Problem first, feature second.** Identify the actual problem before proposing functionality.
+- **Prefer the simplest sufficient solution.** Account for the fact that this is primarily a single-user application.
+- **Avoid speculative features.** Don't build something solely because it might be useful someday.
+- **Reuse before creating.** Favor existing functionality over new systems, dependencies, and abstractions.
+- **Control scope.** Separate necessary corrections from optional improvements.
+- **Know when to stop.** Once a feature meets its requirements and passes verification, move on.
+- **Measure actual improvements.** More code, tests, and features do not automatically mean a better application.
+- **Never sacrifice repair accuracy, data integrity, or security for simplicity.**
+
 ## Commands
 
 Run from the repo root:

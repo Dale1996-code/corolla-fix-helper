@@ -2,6 +2,17 @@
 
 Keep repo guidance tied to commands and behavior that exist in the current codebase.
 
+## Development Principles
+
+- **Problem first, feature second.** Identify the actual problem before proposing functionality.
+- **Prefer the simplest sufficient solution.** Account for the fact that this is primarily a single-user application.
+- **Avoid speculative features.** Don't build something solely because it might be useful someday.
+- **Reuse before creating.** Favor existing functionality over new systems, dependencies, and abstractions.
+- **Control scope.** Separate necessary corrections from optional improvements.
+- **Know when to stop.** Once a feature meets its requirements and passes verification, move on.
+- **Measure actual improvements.** More code, tests, and features do not automatically mean a better application.
+- **Never sacrifice repair accuracy, data integrity, or security for simplicity.**
+
 ## Working Commands
 
 Run these from `C:\Users\daleb\source\corolla-fix-helper`:
