@@ -600,10 +600,17 @@ function claimPlacementProblem(claim, evidenceText) {
 //     about: a word that is not a unit, a function word, a repair verb, a
 //     position, or "torque" (every fastener has a torque). So a bare value never
 //     counts toward coverage, under whatever kind it is filed.
-//   - A numeric_spec must also share a subject word with its task -- in the
-//     claim or in its quote. A compound task is matched against the clause the
-//     claim says it supports, falling back to the title when that clause names
-//     nothing.
+//   - A numeric_spec, and any other statement carrying a figure with a unit,
+//     must also match its task -- in the claim or in its quote (PL-3: before it,
+//     an off-task figure relabelled "procedure" covered the task). A compound
+//     task is matched against the clause the claim says it supports, falling
+//     back to the title when that clause names nothing. A tool or part
+//     requirement is not matched: "10 mm socket" rarely names the task's part.
+//   - When the task starts with a repair verb, its subject phrases are parts, so
+//     one of them must be named by its last word ("oil" for "engine oil") or by
+//     two of its words; "engine" alone no longer matches "engine coolant". Any
+//     other title is free text ("Front brakes squeak"), where the last word need
+//     not be a part, so any one shared word counts.
 //
 // Lexical, not semantic: "caliper bolts" under "Replace brake pads" needs the
 // quote to say "brake" too. That rejects some honest claims; the model can quote
@@ -680,15 +687,21 @@ function subjectWords(text) {
   return words;
 }
 
-function taskSubjectWords(task, clauseIndex) {
-  if (!task) {
-    return new Set();
-  }
+// The verbs that open a repair task. The whole run is matched so it can be
+// dropped: in "Drain and flush the brake fluid", "flush" is not a part.
+const REPAIR_VERB =
+  "(?:replace|change|swap|install|reinstall|remove|renew|fit|inspect|check|clean|adjust|tighten|" +
+  "service|test|measure|bleed|flush|drain|refill|repair|fix)";
+const OPENING_REPAIR_VERBS = new RegExp(
+  String.raw`^\s*(?:please\s+)?${REPAIR_VERB}\b(?:(?:\s*,\s*|\s+)(?:(?:and|or|then)\s+)*${REPAIR_VERB}\b)*`,
+  "i"
+);
 
-  const clause = task.compound && Number.isInteger(clauseIndex) ? task.clauses?.[clauseIndex] : null;
-  const fromClause = subjectWords(clause);
+// Kinds that state something about the car. The rest name a tool or a part.
+const STATEMENT_KINDS = new Set(["numeric_spec", "procedure", "vehicle_fact", "safety_instruction"]);
 
-  return fromClause.size ? fromClause : subjectWords(task.title);
+function statesFigureWithUnit(text) {
+  return specNumberSpans(text).length > 0 || plannerOnlyUnitSpans(text).length > 0;
 }
 
 /** @returns {string | null} "subject_missing", or null when the claim is anchored */
@@ -705,14 +718,19 @@ function claimSubjectProblem(claim, task) {
     return "subject_missing";
   }
 
-  if (!isSpec) {
+  if (!isSpec && !(STATEMENT_KINDS.has(claim.kind) && statesFigureWithUnit(claim.claim))) {
     return null;
   }
 
-  const taskWords = taskSubjectWords(task, claim.clauseIndex);
+  const taskText = taskSubjectText(task, claim.clauseIndex);
   const evidenceWords = new Set([...named, ...subjectWords(claim.evidenceQuote)]);
-  const taskModifiers = subjectModifiers(taskSubjectText(task, claim.clauseIndex));
+  const taskModifiers = subjectModifiers(taskText);
   const evidenceModifiers = mergeModifiers(subjectModifiers(claim.claim), subjectModifiers(claim.evidenceQuote));
+
+  if (OPENING_REPAIR_VERBS.test(task?.title || "")) {
+    const phrases = subjectPhrases(String(taskText).replace(OPENING_REPAIR_VERBS, " "));
+    return phrases.some((phrase) => namesPart(phrase, evidenceWords, evidenceModifiers)) ? null : "subject_missing";
+  }
 
   // A shared word does not count when the evidence names it only with a
   // different modifier than the task: "timing belt" is not grounded by "drive
@@ -729,7 +747,7 @@ function claimSubjectProblem(claim, task) {
     return [...wanted].some((modifier) => printed.has(modifier));
   };
 
-  return [...taskWords].some((word) => evidenceWords.has(word) && grounded(word)) ? null : "subject_missing";
+  return [...subjectWords(taskText)].some((word) => evidenceWords.has(word) && grounded(word)) ? null : "subject_missing";
 }
 
 function taskSubjectText(task, clauseIndex) {
@@ -743,6 +761,40 @@ function subjectSequence(text) {
     const stem = stemWord(word);
     return word.length >= 2 && !NON_SUBJECT_WORDS.has(word) && !NON_SUBJECT_WORDS.has(stem) ? stem : null;
   });
+}
+
+/** Runs of adjacent subject words: "the brake pads and rotors" is two. */
+function subjectPhrases(text) {
+  const phrases = [];
+  let current = [];
+
+  for (const word of [...subjectSequence(text), null]) {
+    if (word) {
+      current.push(word);
+    } else if (current.length) {
+      phrases.push(current);
+      current = [];
+    }
+  }
+
+  return phrases;
+}
+
+/**
+ * Whether the evidence names the part a task phrase names: by its last word, or
+ * by two of its words ("oil drain plug" for "oil drain plug gasket"). A word the
+ * evidence prints only under another modifier, with the task's own modifier
+ * nowhere, means a different part ("drive belt" for "timing belt").
+ */
+function namesPart(phrase, evidenceWords, evidenceModifiers) {
+  const contradicted = phrase.some((word, index) => {
+    const wanted = phrase[index - 1];
+    const printed = evidenceModifiers.get(word);
+    return wanted && printed && !printed.has(wanted) && !evidenceWords.has(wanted);
+  });
+  const shared = new Set(phrase.filter((word) => evidenceWords.has(word)));
+
+  return !contradicted && (shared.has(phrase[phrase.length - 1]) || shared.size >= 2);
 }
 
 /** Each subject word mapped to the subject words printed right before it. */

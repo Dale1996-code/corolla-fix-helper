@@ -161,18 +161,16 @@ state a plan imagined.
   `not_whole_clause`; and a claim of any kind that stops before its figure's unit ("torque
   to 37" from "37 N·m") is `unit_cut` (November 2026, found by the planner eval); and a claim that covers a figure
   whose unit the source prints apart from it (a table header or the next cell) yet states none
-  of those units is `unit_not_stated` (#187). A claim carrying a figure must name a part, and a `numeric_spec` must
-  share a part word with its task, in the claim or its quote (`subject_missing`) — not one the task names
+  of those units is `unit_not_stated` (#187). A claim carrying a figure must name a part, and a `numeric_spec`, or any
+  statement with a unit-bearing figure, must name its task's part in the claim or its quote (`subject_missing`, PL-3) — not one the task names
   with a modifier the evidence replaces ("drive belt" for "timing belt", N9) — so a bare
   "37 N·m" never counts. Tool and part matching against the owner's lists is whole-word, and
   a negated entry ("no torque wrench") counts as absent. What it still cannot see: a
   qualifier the quote itself leaves off by stopping mid-sentence ("at 2,000 rpm"); a later
   stage joined by a comma ("then a further 90°"); which row of a flattened table a value came
-  from, unless the quote is that one row; and two parts that both share a word with the
-  task — including a word the task only uses as a modifier ("engine" grounds an engine-coolant
-  spec for an oil change), the largest gap measured (2026-11-27) — and any off-task figure
-  filed as a kind other than `numeric_spec`, which skips the task check entirely and still covers
-  the task (both pinned as `todo` rows; `docs/repair-planner.md`). Being lexical, the task check can also reject an honest claim whose quote does not
+  from, unless the quote is that one row; two parts that both print the
+  task's part word; and an off-task figure filed as a tool or part requirement, which is not
+  matched to its task (a `todo` row; `docs/repair-planner.md`). Being lexical, the task check can also reject an honest claim whose quote does not
   repeat the task's wording, and the two-words-or-four-letters rule for a tool or part name
   refuses Toyota's bare "SST". Ask's subject guard was not ported, on purpose: a planner
   claim is a fragment of its quote, so its part is always "in the quote". See
@@ -696,9 +694,8 @@ that spec's own numbering (its section 16), not the 2026-10-18 audit's D1–D7.
 its unit passed under every claim kind (found by 2b and **fixed**, `unit_cut`, #183 and #184);
 the planner accepted a drive-belt claim for a "Replace the timing belt" task, because its
 task-subject check needed only one shared word, `belt` (found by 2a; **fixed**: a shared word no longer counts
-when the evidence prints it only with a different modifier than the task, `subject_missing` — but only for a
-`numeric_spec`: the same claim filed as a procedure still covers the task, and a shared modifier word
-such as "engine" still grounds another part's spec, both `todo` rows from a 2026-11-27 investigation); a symptom
+when the evidence prints it only with a different modifier than the task, `subject_missing`; the same claim
+filed as a procedure, and a shared modifier word such as "engine", were closed by PL-3 below); a symptom
 or context sentence after the repair ("They squeal when I brake.") became an extra, sometimes
 safety-critical, task in five of five briefs (spec decision D7: deferred, pinned as `todo`); and
 whether `verified` / `ready` should require a complete procedure was spec decision D6, settled by PL-1.
@@ -714,6 +711,23 @@ capture changes no verdict, status, or readiness level, because that run was alr
 invented baseline runs recorded at `b8e9ac8`, 3 of 8 statuses go `verified` → `facts_verified` and 2
 runs go `ready` (100) → `almost_ready` (90), with 0 of 17 claim verdicts changed. *Not built:* a way for
 the owner to confirm completeness after reading the cited pages.
+
+*PL-3, what may cover a task (owner decision 2026-12-25; **done**).* Two rules, both `subject_missing`: a
+`procedure`, `vehicle_fact`, or `safety_instruction` carrying a figure with a unit must match its task
+as a `numeric_spec` does; and when the task starts with a repair verb, the evidence must name the part
+itself or two of the task's words, not just a describing word. This closes 7 of the 15 task-subject
+`todo` rows (S-1, S-2.1–5, S-3). *Cost, accepted:* a neighbouring part's figure (caliper bolts under
+"Replace the front brake pads") needs a quote that also names the task's part. *Evidence:* on a copy of the
+2026-12-10 library backup, 404 of 509 accepted `numeric_spec` pairs are now refused and none is newly
+accepted (14 invented tasks). `eval:planner:replay` on the pilot capture changes 0 of 23 verdicts, 0
+statuses, and 0 readiness levels (its 1 changed draft note is PL-1's). On the synthetic capture as it
+stood it changed 1 of 11 verdicts, the caliper case (`partial` → `not_found`, `almost_ready` →
+`not_ready`); that invented run now quotes the heading naming the pads, and the refused form is a
+test. *Left open by the same decision,* each still a `todo` row: reversed wording (S-4, 2 rows; none in
+the library), synonyms (S-5, 5 rows) and heading punctuation (S-6, 1 row), both of which only refuse;
+and a new row, S-7, for tool and part requirements, which are not matched because an honest "10 mm
+socket" rarely names the task's part. *Not changed:* the planner's instructions to the model still
+describe the task match for a `numeric_spec` only.
 
 **N10 — Vehicle-specific library cleanup (soft archive).**
 *Problem:* the library holds documents for other plants, other engines, and equipment the car does

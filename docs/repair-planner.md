@@ -225,49 +225,60 @@ also carry a `clauseIndex`. `required_tool` / `required_part` add an `itemName`.
    - any claim carrying a figure, and every `numeric_spec`, must contain a word
      that is not a unit, a function word, a repair verb, a position, or
      "torque" — so a bare "37 N*m" never counts toward coverage;
-   - a `numeric_spec` must also share such a word with its **task** (the
-     clause its `clauseIndex` names, for a compound task), in the claim or in
-     its quote. Ask's subject guard could not do this: a planner claim is a
-     verbatim fragment of its quote, so its part is always "in the quote";
+   - a `numeric_spec`, and any other statement carrying a figure with a unit
+     (`procedure`, `vehicle_fact`, `safety_instruction`), must also match its
+     **task** (the clause its `clauseIndex` names, for a compound task), in the
+     claim or in its quote. Until roadmap PL-3 only a `numeric_spec` was
+     matched, so a drive-belt interval filed as a procedure covered "Replace
+     the timing belt". A unit is one either list above reads, time included;
+     "Remove the 2 bolts" has none and is not matched. Ask's subject guard
+     could not do this: a planner claim is a verbatim fragment of its quote,
+     so its part is always "in the quote";
+   - **when the task starts with a repair verb** (replace, change, inspect, …),
+     what follows is a part, so the claim or quote must name it: by the last
+     word of one of the task's phrases ("oil" for "engine oil"), or by two of
+     its words ("Oil pan drain plug" for "oil drain plug gasket"). "Engine
+     coolant capacity …" no longer matches "Change the engine oil". The verb
+     itself never counts;
+   - **any other title** is the owner's free text ("Front brakes squeak"), whose
+     last word need not be a part, so one shared word is enough;
    - a shared word does not count when the task names it with a modifier and
-     the evidence prints it only with a different one (roadmap N9): "Replace
-     the drive belt …" is not grounded for "Replace the timing belt", though
-     "belt" is in both. A word printed bare ("Oil pan drain plug" for "Change
-     the engine oil") or named bare by the task ("Replace the belt") counts as
-     before. The modifier is only the subject word printed right before it, so
-     "timing belt" vs "belt, timing" or a modifier two words away is not seen;
-   - what the task check still cannot see, each pinned as a `todo` row in
-     `repairPlanEvidenceContract.test.js` (invented text; counts from a
-     read-only snapshot of the library, 2026-11-27, against 35 owner-style
-     task titles):
-     - **only a `numeric_spec` is matched to its task.** The same off-task
-       figure filed as a `procedure`, `vehicle_fact`, or `safety_instruction`
-       is accepted and covers the task, so a drive-belt interval filed as a
-       procedure still covers "Replace the timing belt". The N9 fix holds only
-       while the model files the figure as a `numeric_spec`;
-     - **one shared word is enough, including the word the task uses as a
-       modifier**: "engine" in "engine oil" grounds "Engine coolant capacity …",
-       and "drive" grounds "Drive the car at 40 km/h …" for a drive-belt task.
-       This is by far the largest gap in the library: 952 figure sentences that
-       never print the task's own part word would verify under these tasks
-       (123 of the 137 accepted for "Change the engine oil" do not say "oil"),
-       and every one sampled was about another part. Requiring the task's last
-       subject word removed them all but is not safe: a task title is the
-       owner's free text ("Front brakes squeak." ends in a verb), and it also
-       rejected "Air cleaner filter element" for an air filter;
-     - another task word grounds a contradicted one ("Drive belt tensioner …"
-       for "Replace the timing belt tensioner");
+     the evidence prints it only with a different one (roadmap N9): "drive
+     belt" is not grounded for "Replace the timing belt", nor "drive belt
+     tensioner" for "timing belt tensioner". A word printed bare ("Oil pan
+     drain plug" for "Change the engine oil") or named bare by the task
+     ("Replace the belt") still counts. The modifier is only the subject word
+     printed right before it;
+   - **the cost, accepted by the owner (PL-3, 2026-12-25):** a neighbouring
+     part's honest figure is refused unless its quote also names the task's
+     part. "Tighten the brake caliper bracket bolts to …" does not cover
+     "Replace the front brake pads" on its own, because the words alone cannot
+     tell it from "Brake pedal free play 3 mm"; likewise a general wait ("Wait
+     90 seconds …"). The figure is hidden and the statement becomes a gap.
+     Measured on a copy of the 2026-12-10 library backup (active documents,
+     1,183 sentences printing a figure with a unit, each quoting itself, against
+     14 invented task titles): 404 of the 509 `numeric_spec` pairs accepted
+     before are refused and none is newly accepted; every refusal sampled was
+     about another part or a general test condition;
+   - what the task check still cannot see. Each is a `todo` row in
+     `repairPlanEvidenceContract.test.js` that the owner decided to leave open
+     (2026-12-25):
+     - **a tool or part requirement is not matched to its task**, so an off-task
+       figure filed as a `required_part` still covers it. Matching would refuse
+       honest requirements such as "Use a 10 mm socket", which rarely name the
+       task's part;
      - reversed or separated wording ("Belt, drive", "drive V-belt"): neither
-       shape occurs in the library, so this one is theoretical;
-     - **the safe direction, since N9:** an owner's word that differs from the
-       manual's now rejects an honest spec. The manuals call the drive belt
-       "V-ribbed belt" (83 times, 16 documents) or "drive belt", never
-       "serpentine belt", so a "Replace the serpentine belt" task loses them;
-       likewise "transmission" vs "transaxle" fluid and "wheel" vs "hub"
-       bearing;
-     - punctuation is not a boundary, so a heading word before a colon
-       ("LUBRICATION: OIL") reads as the part's modifier and rejects an honest
-       oil spec (24 such headings, 9 documents; not the S1 drain-plug line);
+       shape was found in the library (2026-11-27), so this one is theoretical;
+     - **the safe direction:** an owner's word that differs from the manual's
+       rejects an honest spec. The manuals say "V-ribbed belt" or "drive belt",
+       never "serpentine belt"; likewise "transmission" vs "transaxle" fluid
+       and "wheel" vs "hub" bearing. A fix needs a synonym list to maintain;
+     - **the safe direction:** punctuation is not a boundary, so a heading word
+       before a colon ("LUBRICATION: OIL") reads as the part's modifier and
+       rejects an honest oil spec (24 such headings, 9 documents);
+   - and, with no row: a task worded as a symptom keeps the one-shared-word
+     rule, and in a title with several phrases ("Replace the belt on the
+     engine") any one of them is enough;
 6. a `required_tool` / `required_part` `itemName` is at least two words or
    four letters (`item_name_too_short`) and appears in the claim as whole
    words (`item_not_in_claim`).
@@ -286,7 +297,7 @@ is not tied to the first; extracted tables carry no separators between rows, so
 a table value is a whole clause only when its quote is that one row (the model
 is told to quote it that way); and part matching is lexical, so it can reject an
 honest claim whose quote does not repeat the task's wording, and cannot tell
-two parts apart when both share a word with the task.
+two parts apart when both print the task's part word.
 
 | Status | Meaning |
 | --- | --- |
