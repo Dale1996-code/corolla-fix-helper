@@ -375,9 +375,9 @@ test("a non-object payload is rejected without throwing", () => {
 test("applicability validates as a known verdict with an engine only when it applies", () => {
   for (const applicability of [
     { verdict: "applies", engine: "2ZR-FE", excludedEngine: null },
-    // "Except 2AZ-FE": it applies to the owner's engine, and says which one the
-    // source excluded (PR #210 review 3).
-    { verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" },
+    // "Except 2AZ-FE" names nobody's engine: not confirmed, and it says which
+    // one the source ruled out (owner decision 2026-12-26).
+    { verdict: "not_stated", engine: null, excludedEngine: "2AZ-FE" },
     { verdict: "not_stated", engine: null, excludedEngine: null },
     { verdict: "unresolved", engine: null, excludedEngine: null },
     undefined,
@@ -399,13 +399,14 @@ test("malformed applicability is reported by path and reason only", () => {
     [{ verdict: "not_stated", engine: "2ZR-FE", excludedEngine: null }, [`${path}.engine: does_not_match_verdict`]],
     [{ verdict: "not_stated", engine: null, excludedEngine: null, confirmed: true }, [`${path}.confirmed: unexpected_field`]],
     // PR #210 review 3: the response named the engine the source EXCLUDED as
-    // the one it applies to. The engine it applies to and the one it excludes
-    // can never be the same, and only "applies" may carry an exclusion.
-    [{ verdict: "applies", engine: "2AZ-FE", excludedEngine: "2AZ-FE" }, [`${path}.excludedEngine: names_the_applied_engine`]],
-    [{ verdict: "not_stated", engine: null, excludedEngine: "2AZ-FE" }, [`${path}.excludedEngine: does_not_match_verdict`]],
+    // the one it applies to. A confirmation never rests on an exclusion, so
+    // only "not_stated" may carry one.
+    [{ verdict: "applies", engine: "2AZ-FE", excludedEngine: "2AZ-FE" }, [`${path}.excludedEngine: does_not_match_verdict`]],
+    [{ verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" }, [`${path}.excludedEngine: does_not_match_verdict`]],
+    [{ verdict: "unresolved", engine: null, excludedEngine: "2AZ-FE" }, [`${path}.excludedEngine: does_not_match_verdict`]],
     [{ verdict: "applies", engine: "2ZR-FE" }, [`${path}.excludedEngine: missing`]],
     [{ verdict: "applies", engine: "engine two", excludedEngine: null }, [`${path}.engine: not_an_engine_code`]],
-    [{ verdict: "applies", engine: "2ZR-FE", excludedEngine: "BANANA" }, [`${path}.excludedEngine: not_an_engine_code`]],
+    [{ verdict: "not_stated", engine: null, excludedEngine: "BANANA" }, [`${path}.excludedEngine: not_an_engine_code`]],
   ];
 
   for (const [applicability, expected] of cases) {
@@ -423,7 +424,7 @@ test("what the verifier accepts passes the contract with its applicability", () 
       generalGuidance: [],
       gaps: [],
     },
-    [{ documentId: 7, documentTitle: "Oil", originalFilename: "oil.pdf", pageNumber: 1, chunkIndex: 0, chunkText: quote }],
+    [{ documentId: 7, documentTitle: "Oil", originalFilename: "oil.pdf", pageNumber: 1, chunkIndex: 0, chunkText: `Lubrication. ${quote}` }],
     {
       applicabilityProfile: {
         engineCode: "2ZR-FE",

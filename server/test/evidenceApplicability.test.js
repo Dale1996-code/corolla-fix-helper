@@ -5,7 +5,7 @@ import test from "node:test";
 // text written for this file (the repository is public).
 import {
   ENTRY_SCOPE_VERSION,
-  claimEngines,
+  claimEngines as readClaimEngines,
   judgeClaimApplicability,
   readEntryScope,
   scopeSegmentsForChunk,
@@ -63,6 +63,7 @@ test("a current stored scope is read; absent, stale, and malformed ones are not"
 // ---- Engines a claim names ----
 
 test("a claim's engines are read like the manual's, header and designation excluded", () => {
+  const claimEngines = (claim) => readClaimEngines(claim, "2ZR-FE");
   assert.deepEqual(claimEngines("For the 2ZR-FE, the torque is 37 N*m."), { engines: ["2ZR-FE"], unreadable: false });
   assert.deepEqual(claimEngines("The 2AZ-FE engine uses 40 N*m."), { engines: ["2AZ-FE"], unreadable: false });
   assert.deepEqual(claimEngines("The torque is 37 N*m."), { engines: [], unreadable: false });
@@ -120,7 +121,7 @@ test("the reported defect: a 2AZ-FE row never verifies a 2ZR-FE claim", () => {
 });
 
 test("the owner's own row verifies and says which engine the source states", () => {
-  const verdict = judgeFigure({ chunkText: "2ZR-FE engine: oil drain plug 37 N*m", figure: "37" });
+  const verdict = judgeFigure({ chunkText: "Lubrication. 2ZR-FE engine: oil drain plug 37 N*m", figure: "37" });
   assert.deepEqual(
     { accept: verdict.accept, verdict: verdict.verdict, engine: verdict.engine },
     { accept: true, verdict: "applies", engine: "2ZR-FE" }
@@ -171,7 +172,7 @@ test("a claim naming an engine its figure is not scoped to is refused", () => {
 
   // Named and scoped alike, and the owner's: accepted.
   const agreed = judgeFigure({
-    chunkText: "2ZR-FE engine: oil drain plug 37 N*m",
+    chunkText: "Lubrication. 2ZR-FE engine: oil drain plug 37 N*m",
     figure: "37",
     claimText: "For the 2ZR-FE, the oil drain plug torque is 37 N*m.",
   });
@@ -221,7 +222,8 @@ test("ambiguous markers refuse: a column header and an unreadable code", () => {
 });
 
 test("an exclusion is read as written", () => {
-  assert.equal(judgeFigure({ chunkText: "Except 2AZ-FE: bolt 37 N*m", figure: "37" }).verdict, "applies");
+  // Ruling out another engine names nobody's (owner decision 2026-12-26).
+  assert.equal(judgeFigure({ chunkText: "Except 2AZ-FE: bolt 37 N*m", figure: "37" }).verdict, "not_stated");
   assert.equal(judgeFigure({ chunkText: "Except 2ZR-FE: bolt 40 N*m", figure: "40" }).reason, "wrong_variant");
 });
 
@@ -309,7 +311,8 @@ test("a step printed only for another engine is refused; an unmarked or unclear 
 
 // ---- Independent review of PR #210 (2026-11-28) ----
 
-test("review 2: an engine a claim names after '1.8L' is counted unless it is the car's own 2ZR-FE", () => {
+test("review 2: an engine a claim names after '1.8L' is counted unless it is the car's own, saved engine", () => {
+  const claimEngines = (claim) => readClaimEngines(claim, "2ZR-FE");
   // The designation exemption exists because "1.8L (2ZR-FE)" names this car.
   // "1.8L (2AZ-FE)" names no car: it is an explicit other engine, and a claim
   // that says it must be compared, not waved through.
@@ -323,16 +326,20 @@ test("review 2: an engine a claim names after '1.8L' is counted unless it is the
     engines: [],
     unreadable: false,
   });
+  // "The car's own" is the saved engine: with another saved, or none, it counts.
+  for (const saved of ["2AZ-FE", null]) {
+    assert.deepEqual(readClaimEngines("For the 1.8L (2ZR-FE), the torque is 40 N*m.", saved).engines, ["2ZR-FE"]);
+  }
 });
 
-test("review 3: an exclusion applies to the owner and reports the owner's engine, never the excluded one", () => {
+test("review 3: an exclusion is accepted but never confirmed, and never names the excluded engine as the match", () => {
   const verdict = judgeFigure({ chunkText: "<Except 2AZ-FE> Oil drain plug 40 N*m", figure: "40" });
   assert.deepEqual(
     { accept: verdict.accept, verdict: verdict.verdict, engine: verdict.engine, excludedEngine: verdict.excludedEngine },
-    { accept: true, verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" }
+    { accept: true, verdict: "not_stated", engine: null, excludedEngine: "2AZ-FE" }
   );
 
-  const named = judgeFigure({ chunkText: "2ZR-FE engine: oil drain plug 37 N*m", figure: "37" });
+  const named = judgeFigure({ chunkText: "Lubrication. 2ZR-FE engine: oil drain plug 37 N*m", figure: "37" });
   assert.deepEqual([named.engine, named.excludedEngine], ["2ZR-FE", null]);
 
   const unmarked = judgeFigure({ chunkText: "Oil drain plug 37 N*m", figure: "37" });

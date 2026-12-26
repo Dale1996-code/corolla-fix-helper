@@ -438,7 +438,7 @@ this alone.
 | N2.5 | Enforce T4 safety-system defeat refusal | **Done** | Slight increase (one leaf module) |
 | N3 | Repair history and maintenance records | **Done** | Increase (two migrations, one page) |
 | N4 | Evidence verifier (last gap: compound claims, N4-CC) | **Done**, with the limits listed under N4 | Slight increase |
-| N5 | Applicability: say which variant a spec belongs to | **P1** — in progress (P0–P2 built; P2's backfill **not applied** to the live library; P3 is PR #210, open and conflicting) | Slight increase |
+| N5 | Applicability: say which variant a spec belongs to | **P1** — in progress (P0–P2 built; P2's backfill **not applied** to the live library; P3 is PR #210: Ask refuses another engine's figure) | Slight increase |
 | N6 | Retire dormant flags and the legacy Ask path | Medium | **Reduces** |
 | N7 | Stop the four pages downloading the whole library | **Done**; its two unset budgets (response time, import throughput) moved to PERF-1 (section 0.4) | Slight increase |
 | N8 | Document-health report | High — **in progress** (slice 1 done) | Slight increase |

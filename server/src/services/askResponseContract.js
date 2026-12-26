@@ -122,10 +122,10 @@ export const ASK_RESPONSE_SCHEMA = Object.freeze({
         // so a response from before the field existed still validates.
         printedFigures: { type: "array", items: { type: "string", minLength: 1 } },
         // Which engine the cited text prints the claim for (N5 P3). `applies`
-        // carries the owner's engine, and `excludedEngine` the engine the
-        // source excludes when it applies by exclusion ("Except 2AZ-FE"), never
-        // the same code; `not_stated` (the source names none) and `unresolved`
-        // (only a claim with no figure) carry null for both. Optional, so a
+        // carries the owner's engine, named by a clear label; `not_stated` (the
+        // source does not name it) carries in `excludedEngine` an engine the
+        // source only rules out ("Except 2AZ-FE"); `unresolved` is only ever a
+        // claim with no figure. Every other combination is null. Optional, so a
         // response from before the field existed still validates.
         applicability: {
           type: "object",
@@ -319,12 +319,11 @@ function checkApplicability(applicability, path, errors) {
   if (!Object.prototype.hasOwnProperty.call(applicability, "excludedEngine")) {
     errors.push(`${path}.excludedEngine: missing`);
   } else if (applicability.excludedEngine !== null) {
-    if (!applies) {
+    // Ruling one engine out names nobody's, so only `not_stated` carries it.
+    if (applicability.verdict !== "not_stated") {
       errors.push(`${path}.excludedEngine: does_not_match_verdict`);
     } else if (typeof applicability.excludedEngine !== "string" || !ENGINE_CODE_PATTERN.test(applicability.excludedEngine)) {
       errors.push(`${path}.excludedEngine: not_an_engine_code`);
-    } else if (applicability.excludedEngine === applicability.engine) {
-      errors.push(`${path}.excludedEngine: names_the_applied_engine`);
     }
   }
 }

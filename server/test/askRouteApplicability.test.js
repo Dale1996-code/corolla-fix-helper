@@ -177,13 +177,13 @@ test("review 2 control: the car's own designation '1.8L (2ZR-FE)' in a claim sti
 
 // ---- Review finding 3: an exclusion never names the excluded engine ----
 
-test("review 3: 'Except 2AZ-FE' applies to the owner and names 2AZ-FE only as excluded", async () => {
+test("review 3: 'Except 2AZ-FE' is accepted unconfirmed and names 2AZ-FE only as excluded", async () => {
   const body = await ask({
     chunkText: "<Except 2AZ-FE> Oil drain plug 40 N*m",
     claim: "The oil drain plug torque is 40 N*m.",
     quote: "Oil drain plug 40 N*m",
   });
-  assertAccepted(body, { verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" });
+  assertAccepted(body, { verdict: "not_stated", engine: null, excludedEngine: "2AZ-FE" });
 });
 
 test("review 3 control: 'Except 2ZR-FE' is still the other engine's figure", async () => {

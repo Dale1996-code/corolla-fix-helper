@@ -750,27 +750,39 @@ when that was stored by the current tagger version (`scope-v2`) and every stored
 the tagger writes — a known code on its own axis, under a kind that carries a value, with no
 extra field; otherwise the chunk is read on its own. The ALLDATA account header ("…Corolla
 L4-1.8L (2ZR-FE)") and the vehicle designation "1.8L (2ZR-FE)" are never read as evidence in
-the manual's text. In a CLAIM, only the car's own "1.8L (2ZR-FE)" is skipped: "For the 1.8L
-(2AZ-FE)" names the 2AZ-FE and is compared like any other engine the claim names. The scope is taken at the figure itself — every place the
+the manual's text. In a CLAIM, "1.8L (…)" is skipped only when it names the engine saved in
+Settings; any other, or any at all with none saved, is compared like any engine a claim names. The scope is taken at the figure itself — every place the
 quote prints it, and in a multi-row quote only in the rows naming the claim's part — and
 compared with the engine code saved in Settings → Variant details and with any engine the claim
 names. The best placement decides:
 
 | Verdict | When | A claim with a figure | A claim with none |
 | --- | --- | --- | --- |
-| `applies` | The source scopes the figure to the owner's engine, or excludes another one ("Except 2AZ-FE") | accepted; `applicability: { "verdict": "applies", "engine": "2ZR-FE", "excludedEngine": null }`, or `"excludedEngine": "2AZ-FE"` for an exclusion — `engine` is always the owner's, never the excluded code | accepted |
-| `not_stated` | No engine marker covers it (most of the library) | accepted; `{ "verdict": "not_stated", "engine": null, "excludedEngine": null }` — never reported as applying | accepted |
+| `applies` | A clear label names the owner's engine for the figure (see **The cautious reading** below) | accepted; `applicability: { "verdict": "applies", "engine": "2ZR-FE", "excludedEngine": null }` | accepted |
+| `not_stated` | No engine marker covers it (most of the library), the owner's engine is named only in passing, or the source only rules another engine out ("Except 2AZ-FE") | accepted; `{ "verdict": "not_stated", "engine": null, "excludedEngine": null }`, with `"excludedEngine": "2AZ-FE"` for an exclusion — never reported as applying | accepted |
 | `unresolved` | A column header, legend, unreadable code, or passing mention; a block inherited from before the chunk whose title is unknown; no engine code saved; or the claim names an engine the source does not scope the figure to | rejected, `variant_unresolved` | accepted; `{ "verdict": "unresolved", "engine": null, "excludedEngine": null }` — but rejected (`variant_unresolved`, `mixed_quote`) when the quote also prints another engine's text |
-| `other_variant` | The source scopes it to another engine, or the claim names a different engine than the source | rejected, `wrong_variant` | rejected, `wrong_variant` |
+| `other_variant` | The source scopes it to another engine, by the tagger's reading or the cautious one, or the claim names a different engine than the source | rejected, `wrong_variant` | rejected, `wrong_variant` |
 
 A claim with no figure is judged over the stretch its quote covers, skipping the label itself (a
 quote starting on "<2AZ-FE>" or "(for 2AZ-FE)" is judged by the text under it, so it is the
-2AZ-FE's). The response contract checks the three fields together: `engine` and
-`excludedEngine` are engine codes only with `applies` and `null` otherwise, and never the
-same code.
+2AZ-FE's). The response contract checks the three fields together: `engine` is an engine code
+only with `applies`, `excludedEngine` only with `not_stated`, and each is `null` otherwise.
+
+**The cautious reading** (owner's rule, 2026-12-26). The tagger's verdict is then tightened by a
+second reading of the same labels, which can refuse or downgrade but never accept. Another
+engine's title holds until the next title or article; its label or mention, until a numbered
+step, a title, or a printed heading closing in "(for 2ZR-FE)"; a label closed right after a figure
+("40 N·m (for 2AZ-FE).") names that figure's engine. The owner's engine counts only when named by a
+title, such a heading, or a row label after a sentence, cell, or figure — and a row label, or any
+other "(for 2ZR-FE)", speaks only for its own sentence. "Not for", "does not apply to", "except",
+and the like rule the named engine out. So "2AZ-FE engine: Use the same tool (2ZR-FE). Oil drain
+plug 40 N·m" is refused, and the same words with no 2AZ-FE label read `not_stated`. A label at the
+very start of a chunk, or an owner row or block stored as the chunk's entry scope, is not a
+confirmation, because an "Except" may have been cut off. Cost: a correct owner's figure is refused
+when it sits a sentence or more after its row label in another engine's section.
 
 The server-side `detail` (not in the response) says which: `other_engine`,
-`claim_engine_contradicted`, `scope_unresolved`, `owner_engine_unknown`,
+`other_engine_in_force` (the cautious reading), `claim_engine_contradicted`, `scope_unresolved`, `owner_engine_unknown`,
 `claim_engine_not_stated`, `mixed_quote`, or `not_placed`. The gap names the other engine ("the manual gives
 this for another engine, 2AZ-FE") but never the figure. A value both engines print verifies when
 the quote prints it in the owner's block; quoted from the other engine's block alone it is refused
@@ -782,7 +794,7 @@ says what the page prints, not that a claim is right for the car.
 `not_stated`; a chunk saved before migration 008 and never backfilled, or stored under an older
 tagger version, is read on its own and cannot see a block or title that began before it; a block
 continued over a page break, an engine named in a heading without parentheses past the next
-numbered step, an engine label printed after its figure, and "(2.4L)"/"(1.8L)" size labels all
+numbered step, a label printed after its figure but not closed by punctuation, and "(2.4L)"/"(1.8L)" size labels all
 read `not_stated` and are accepted, as before P3 — and the Ask page now says so beside each
 such claim ("Engine: the cited text does not say which engine this is for. Check that the page
 covers your engine."), as it says "gives this for the 2ZR-FE" beside an `applies` claim and

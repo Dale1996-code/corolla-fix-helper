@@ -2248,7 +2248,7 @@ test("each verified claim says which engine its cited text gives it for", async 
       },
       {
         claim: "Tighten the hub nut to 76 ft-lbs.",
-        applicability: { verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" },
+        applicability: { verdict: "not_stated", engine: null, excludedEngine: "2AZ-FE" },
       },
       {
         claim: "Use a new hub nut.",
@@ -2266,7 +2266,7 @@ test("each verified claim says which engine its cited text gives it for", async 
     "Engine: the cited text gives this for the 2ZR-FE."
   );
   expect(engineLine(await claimItem(askSection, "Tighten the hub nut to 76 ft-lbs."))).toHaveTextContent(
-    "Engine: the cited text gives this for every engine except the 2AZ-FE."
+    "Engine: the cited text rules out the 2AZ-FE but does not name yours. Check that the page covers your engine."
   );
   expect(engineLine(await claimItem(askSection, "Use a new hub nut."))).toHaveTextContent(
     "Engine: the cited text does not say which engine this is for. Check that the page covers your engine."
@@ -2288,6 +2288,8 @@ test("a missing or inconsistent engine field never reads as a match", async () =
       { claim: "Use a new hub nut.", applicability: { verdict: "applies", engine: null, excludedEngine: null } },
       { claim: "Stake the hub nut.", applicability: { verdict: "confirmed", engine: "2ZR-FE", excludedEngine: null } },
       { claim: "Clean the hub.", applicability: "applies" },
+      // An exclusion is never a confirmation.
+      { claim: "Seat the hub nut.", applicability: { verdict: "applies", engine: "2ZR-FE", excludedEngine: "2AZ-FE" } },
     ]),
     "What is the hub nut torque?"
   );
@@ -2298,6 +2300,7 @@ test("a missing or inconsistent engine field never reads as a match", async () =
     "Use a new hub nut.",
     "Stake the hub nut.",
     "Clean the hub.",
+    "Seat the hub nut.",
   ]) {
     const line = engineLine(await claimItem(askSection, claim));
     expect(line, claim).toHaveTextContent("Engine: not checked for this claim. Check that the page covers your engine.");

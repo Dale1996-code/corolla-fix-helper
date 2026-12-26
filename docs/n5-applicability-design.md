@@ -407,6 +407,15 @@ three gaps (`docs/evals/n5-p3-independent-review-2026-11-28.md`). Changed, each 
   which engine this is for. Check that the page covers your engine.", or "not checked" for a
   missing or inconsistent field.
 
+**Second review remediation (2026-12-26, owner-approved).** A follow-up review of the fixes above
+(2026-11-29) found that a passing or negated 2ZR-FE reference still handed 2AZ-FE text to the owner,
+that "Except 2AZ-FE" read as confirmation, and that the claim side assumed 2ZR-FE instead of reading
+the saved engine. Fixed by a second, cautious reading in `evidenceApplicability.js` that can only
+tighten the tagger's verdict (`docs/api.md`, "The cautious reading"); the tagger and its version are
+unchanged. It supersedes "Exclusions are reported apart" and "… every engine except the 2AZ-FE"
+above: an exclusion is now `not_stated`, with a caution on the page. The larger tagger redesign
+drafted the same day (scope-v3) was not adopted.
+
 **P3 prerequisites, status:** (1) continuation over a page break — not fixed; it reads `not_stated`
 and is accepted, as before P3, now with the per-claim "does not say which engine" line. (2) unparenthesized headings — read as a row label until the next
 numbered step, then `not_stated`; not fixed. (3) a lost article line — unchanged; absent from the

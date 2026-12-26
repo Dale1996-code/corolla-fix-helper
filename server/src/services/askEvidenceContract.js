@@ -4082,8 +4082,8 @@ export function verifyEvidence(validated, chunks, { applicabilityProfile = EMPTY
       // source names none -- never that it applies; `unresolved` reaches here
       // only for a claim with no figure. It says what the page prints, not
       // that the claim is right for the car. `excludedEngine` is set only
-      // when the source applies by excluding another engine ("Except
-      // 2AZ-FE"); `engine` is then still the owner's, never the excluded one.
+      // on a `not_stated` claim whose source rules another engine out ("Except
+      // 2AZ-FE") without naming the owner's.
       applicability: {
         verdict: applicability.verdict,
         engine: applicability.engine,

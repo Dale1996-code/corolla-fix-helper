@@ -431,9 +431,10 @@ export const ASK_ORACLE = [
     chunkText: "Oil pan drain plug torque 37 N*m (377 kgf*cm, 27 ft.*lbf).",
     quote: "Oil pan drain plug torque 37 N*m",
     claim: "For the 2009 Corolla L4 1.8L 2ZR-FE, the oil pan drain plug torque is 37 N*m.",
+    engineCode: "2ZR-FE",
     expect: "accept",
     finding: "control",
-    note: "The vehicle descriptor's 1.8L names the engine; it is not a 1.8-litre capacity.",
+    note: "The vehicle descriptor's 1.8L names the engine; it is not a 1.8-litre capacity. It names THIS car only when that engine is the saved one.",
   },
   {
     id: "control-identifiers-are-names",

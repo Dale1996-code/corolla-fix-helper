@@ -500,11 +500,11 @@ function normalizePrintedFigures(value, evidenceQuote) {
 }
 
 // Which engine the cited text gives a verified claim for (N5). The server says
-// `applies` only when the source names the owner's engine, or excludes another
-// ("Except 2AZ-FE"); `not_stated` when it names none, which is most of the
-// library; `unresolved` when it is unclear. Anything else -- a missing field,
-// an unknown verdict, an engine where none belongs, or the excluded engine
-// named as the match -- reads as not checked, never as a match.
+// `applies` only when a clear label names the owner's engine; `not_stated` when
+// it names none, which is most of the library, or only rules another out
+// ("Except 2AZ-FE", `excludedEngine`); `unresolved` when it is unclear. Anything
+// else -- a missing field, an unknown verdict, an engine where none belongs --
+// reads as not checked, never as a match.
 const ENGINE_CODE = /^[1-9][A-Z]{2}-[A-Z]{2,3}$/;
 
 function engineLineFor(applicability) {
@@ -518,19 +518,22 @@ function engineLineFor(applicability) {
   const { verdict, engine, excludedEngine } = applicability;
 
   if (verdict === "applies") {
-    if (typeof engine !== "string" || !ENGINE_CODE.test(engine)) {
+    if (typeof engine !== "string" || !ENGINE_CODE.test(engine) || excludedEngine !== null) {
       return notChecked;
     }
-    if (excludedEngine === null) {
-      return { tone: "plain", text: `Engine: the cited text gives this for the ${engine}.` };
-    }
-    if (typeof excludedEngine === "string" && ENGINE_CODE.test(excludedEngine) && excludedEngine !== engine) {
-      return { tone: "plain", text: `Engine: the cited text gives this for every engine except the ${excludedEngine}.` };
-    }
-    return notChecked;
+    return { tone: "plain", text: `Engine: the cited text gives this for the ${engine}.` };
   }
 
-  if (engine !== null || excludedEngine !== null) {
+  if (engine !== null) {
+    return notChecked;
+  }
+  if (verdict === "not_stated" && typeof excludedEngine === "string" && ENGINE_CODE.test(excludedEngine)) {
+    return {
+      tone: "caution",
+      text: `Engine: the cited text rules out the ${excludedEngine} but does not name yours. ${caution}`,
+    };
+  }
+  if (excludedEngine !== null) {
     return notChecked;
   }
   if (verdict === "not_stated") {

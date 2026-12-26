@@ -5790,3 +5790,31 @@ None is a specification a reader would ask for.
 - A correct claim can be refused when it adds an unlisted word after a figure that the quote does not print,
   or splits a shared name the page prints once ("the left and the right caliper bolts" against "caliper
   bolt (left and right)").
+
+## 2026-12-26 — N5 P3 second review: another engine's text stays that engine's until a clear label
+
+PR #210 updated to `8659753`. No model call, prompt, retrieval, embedding, or tagger change.
+
+A follow-up review of `6c787be` (2026-11-29) found four defects; all four reproduced before the fix:
+
+- "2AZ-FE engine: … Not for 2ZR-FE: oil drain plug 40 N·m" verified, labelled as the 2ZR-FE's.
+- An instruction in a 2AZ-FE row verified after a sentence mentioning the 2ZR-FE.
+- "1.8L (2ZR-FE)" in a claim was exempt whatever engine was saved, or with none saved.
+- "Except 2AZ-FE" was reported as confirmation for the 2ZR-FE.
+
+The fix (`labelledEngineAt` and `tighten` in `evidenceApplicability.js`) asks for clearer evidence
+instead of listing more phrasings; the rule is in `docs/api.md`, "The cautious reading". It only
+refuses or downgrades. Tests: `engineScopeGuard.test.js`, plus changed expectations in the existing N5
+tests, all in the stricter direction except where a fixture only gained text before its label or, for one
+control, a saved engine code.
+
+Invented references to the 2ZR-FE placed before a figure or step, in five contexts (four of them
+another engine's):
+
+| Set | `6c787be` wrong | Now wrong |
+| --- | --- | --- |
+| 200 cases, seen while writing the rule | 142 | 2 |
+| 200 cases, written after it | not run | 2 |
+
+None of the four accepted another engine's text; each is an owner label read as confirmation on a page
+naming no other engine. Real-library cost: see the entry added when the offline comparison is run.

@@ -3048,7 +3048,7 @@ test("the reported defect: a 2AZ-FE figure no longer verifies a 2ZR-FE claim (N5
 });
 
 test("an accepted claim says what the source states about the engine, and nothing more", () => {
-  const own = verifyScoped("The oil drain plug torque is 37 N*m.", "2ZR-FE engine: oil drain plug 37 N*m", "2ZR-FE engine: oil drain plug 37 N*m");
+  const own = verifyScoped("The oil drain plug torque is 37 N*m.", "2ZR-FE engine: oil drain plug 37 N*m", "Lubrication. 2ZR-FE engine: oil drain plug 37 N*m");
   assert.deepEqual(own.documentSupported[0].applicability, { verdict: "applies", engine: "2ZR-FE", excludedEngine: null });
 
   const unmarked = verifyScoped("The oil drain plug torque is 37 N*m.", "Oil drain plug 37 N*m", "Oil drain plug 37 N*m");
@@ -3098,7 +3098,7 @@ test("in a two-engine table the claim's own row decides, not a row printing the 
   const cap = verifyScoped("The oil filter cap torque is 37 N*m.", chunkText, chunkText);
   assert.equal(cap.rejected[0]?.reason, "wrong_variant");
 
-  const plug = verifyScoped("The oil drain plug torque is 37 N*m.", chunkText, chunkText);
+  const plug = verifyScoped("The oil drain plug torque is 37 N*m.", chunkText, `Lubrication. ${chunkText}`);
   assert.deepEqual(plug.documentSupported[0]?.applicability, { verdict: "applies", engine: "2ZR-FE", excludedEngine: null });
 });
 
@@ -3107,7 +3107,7 @@ test("earlier checks still decide first: a wrong unit-column figure is refused a
   const wrong = verifyScoped("The drain plug torque is 377 N*m.", table, table);
   assert.equal(wrong.rejected[0].reason, "numeric_anomaly");
 
-  const right = verifyScoped("The drain plug torque is 37 N*m.", table, table);
+  const right = verifyScoped("The drain plug torque is 37 N*m.", table, `Lubrication. ${table}`);
   assert.equal(right.documentSupported.length, 1, JSON.stringify(right.rejected));
   assert.equal(right.documentSupported[0].applicability.verdict, "applies");
 });

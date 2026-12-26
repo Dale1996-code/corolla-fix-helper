@@ -710,3 +710,23 @@ export function classifyScope(scope, profile, { axes = ["engine"] } = {}) {
 
   return { verdict, byAxis };
 }
+
+/**
+ * Where a new article, or a numbered step or table footnote, ends the row label
+ * or block before it: the same offsets resolveSegments ends them at, for a
+ * reader that needs the boundaries without the scopes.
+ *
+ * @param {string} text
+ * @returns {Array<{ at: number, article: boolean }>}
+ */
+export function findScopeResets(text) {
+  const blanked = blankAccountHeader(String(text || ""));
+
+  return [
+    ...articleSpans(blanked).map((span) => ({ at: span.start, article: true })),
+    ...[...blanked.matchAll(NUMBERED_STEP), ...blanked.matchAll(TABLE_FOOTNOTE)].map((match) => ({
+      at: match.index,
+      article: false,
+    })),
+  ];
+}
