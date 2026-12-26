@@ -98,7 +98,7 @@ function buildOutputs(result) {
  * @param {{ scenarioId?: string | null, repeat?: number, request: any }} run
  * @param {{
  *   runAgent: (request: any, options: any) => Promise<any>,
- *   extractTasks: (input: { brief: string }) => { tasks: any[] },
+ *   extractTasks: (input: { brief: string }) => { tasks: any[], suggestedDiagnostics?: any[] },
  *   streamTurn: (params: any) => AsyncIterable<any>,
  *   retrieve: (query: string, options?: any) => Promise<any>,
  *   createPlanRuns?: () => any,
@@ -295,6 +295,7 @@ export async function recordPlannerRun({ scenarioId = null, repeat = 1, request 
     }
   }
 
+  const derived = brief ? extractTasks({ brief }) : null;
   const record = {
     scenarioId,
     repeat,
@@ -308,7 +309,10 @@ export async function recordPlannerRun({ scenarioId = null, repeat = 1, request 
     // What the server derives from the brief. `modelSawTasks` says whether a run
     // got far enough to hand them to the model; the derivation itself is a pure
     // function of the brief and is kept either way, for judging task derivation.
-    tasks: brief ? structuredClone(extractTasks({ brief }).tasks) : [],
+    tasks: structuredClone(derived?.tasks ?? []),
+    // The symptom sentences that are not tasks (PL-2). The plan text and the
+    // draft notes print them, so a replay needs them to rebuild either.
+    suggestedDiagnostics: structuredClone(derived?.suggestedDiagnostics ?? []),
     modelSawTasks: turns.length > 0,
     turns,
     retrievals,

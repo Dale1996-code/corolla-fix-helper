@@ -1,5 +1,11 @@
 import { normalizeText } from "../../utils/text.js";
-import { CLAIM_KINDS, PROCEDURE_CONFIRMED, PROCEDURE_NOT_CONFIRMED } from "./repairPlanEvidenceContract.js";
+import {
+  CLAIM_KINDS,
+  describeSuggestedDiagnostics,
+  PROCEDURE_CONFIRMED,
+  PROCEDURE_NOT_CONFIRMED,
+  taskLabel,
+} from "./repairPlanEvidenceContract.js";
 // The safety rubric lives in its own module so the "is this safety critical"
 // keyword list and the "which warnings apply" rule table stay in sync.
 import { classifyRepairTask } from "../safetyClassifier.js";
@@ -136,7 +142,7 @@ function splitBriefIntoFragments(brief) {
   return brief
     .split(/\r?\n|(?<=[.!?])\s+|;|•|\s-\s/)
     .map((fragment) => normalizeText(fragment))
-    .filter((fragment) => fragment.split(/\s+/).length >= 3);
+    .filter(Boolean);
 }
 
 // --- Canonical task rules --------------------------------------------------
@@ -309,27 +315,146 @@ function isPlannableTask(text, classification) {
   );
 }
 
+// --- Symptom and context sentences (roadmap PL-2) ---------------------------
+//
+// "They squeal when I brake." after a repair is a symptom, not a second repair.
+// Such a sentence becomes a SUGGESTED DIAGNOSTIC ACTION. A real request misread
+// as a symptom would drop out of the plan, so a sentence is moved only when
+// EVERY clause is a symptom or background and nothing in it asks for work or
+// names a failed part. Anything unclear stays a repair task.
+
+const REQUEST_PATTERN = new RegExp(
+  `\\b(?:${REPAIR_ACTION_VERBS.map((verb) => verb.replace(/e$/, "")).join(
+    "|"
+  )})(?:e|s|es|ed|ing|p?ped|p?ping|ment)?\\b` +
+    "|\\b(?:needs?|needed|needing|wants?|wanted|should|must|please|due|overdue|like to|have to|has to|going to|new|job|" +
+    "remov\\w*|tighten\\w*|clean\\w*|lubricat\\w*|eliminate|get rid of|look(?:ed|ing)? (?:at|into)|tune[- ]?up)\\b",
+  "i"
+);
+
+// A part named as failed is a repair, not a symptom: "The worn pads squeal."
+const FAILED_PART_PATTERN = /\b(?:worn|dead|broken|cracked|failed|blown|torn|seized)\b/i;
+
+const SYMPTOM_PATTERN = new RegExp(
+  "\\b(?:squeal|squeak|grind|shake|vibrat|rattl|clunk|clank|stall|misfir|hesitat|leak|smok|overheat|shudder|whin|wobbl|puls)\\w*\\b" +
+    "|\\b(?:shaking|shaky|shook|surg(?:es|ing)|humm(?:s|ing)|hums|knock(?:s|ing)|tick(?:s|ing)|jerk(?:s|ing|y)|slip(?:s|ping)|pull(?:s|ing))\\b" +
+    "|\\b(?:noises?|noisy|rough|weak|smells?|light (?:is|came|comes|stays) on|won'?t|doesn'?t|isn'?t working)\\b",
+  "i"
+);
+
+// How a symptom sentence opens: it names the thing misbehaving, or the noise.
+// "Stop the brake squeal" and "Leaking water pump" open neither way.
+const SYMPTOM_OPENING_PATTERN =
+  /^(?:the|my|it|they|this|these|there|car|engine|steering|brakes?|front|rear|left|right)\b|^(?:an? )?\w+ (?:noise|sound|smell|vibration)\b/i;
+
+const WHEN_CLAUSE_PATTERN = /^(?:when|while|if|after|at|during|especially|only|sometimes)\b/i;
+const DUE_CLAUSE_PATTERN = /^(?:it|they)(?:'s|'re| is| are) (?:over)?due[.!]?$/i;
+const ON_HAND_CLAUSE_PATTERN = /^i(?:'ve| have| already have)\b.*\b(?:already|ready|on hand)\b/i;
+
+const REFERRING_WORD_PATTERN = /\b(?:it|them|they|both|this|that|these|those)\b/i;
+const REFERRING_OPENING_PATTERN = /^(?:it|they|both|this|that|these|those)\b/i;
+
+/** Is every clause of this sentence a symptom or background about the job? */
+function isSymptomOrContext(sentence) {
+  // The warning light's name is not a request to check anything.
+  const text = sentence.replace(/\bcheck engine\b/gi, "engine warning");
+  const clauses = text
+    .split(/,\s*/)
+    .flatMap((part) => part.split(new RegExp(CONJUNCTION_PATTERN.source, "gi")))
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+  const isBackground = (clause) =>
+    DUE_CLAUSE_PATTERN.test(clause) ||
+    (ON_HAND_CLAUSE_PATTERN.test(clause) && !REQUEST_PATTERN.test(clause));
+  const isSymptom = (clause, index) =>
+    SYMPTOM_PATTERN.test(clause) && (index > 0 || SYMPTOM_OPENING_PATTERN.test(clause));
+  let described = false;
+
+  for (const [index, clause] of clauses.entries()) {
+    if (isBackground(clause)) {
+      described = true;
+      continue;
+    }
+    if (REQUEST_PATTERN.test(clause) || FAILED_PART_PATTERN.test(clause)) {
+      return false;
+    }
+    if (WHEN_CLAUSE_PATTERN.test(clause)) {
+      continue;
+    }
+    if (!isSymptom(clause, index)) {
+      return false;
+    }
+    described = true;
+  }
+
+  return described;
+}
+
+/**
+ * Does this sentence ask for work without saying on what? "They need replacing"
+ * after "The brakes grind." makes the brakes a real repair, and the app cannot
+ * tell which sentence "they" means, so every symptom sentence then stays a task.
+ */
+function isRequestWithoutOwnSubject(sentence) {
+  if (isSymptomOrContext(sentence)) {
+    return false;
+  }
+
+  // "Handle it", "take care of that": no list of verbs covers these, so any
+  // sentence that points back without naming a part counts.
+  if (REFERRING_WORD_PATTERN.test(sentence) && !COMPONENT_NOUN_PATTERN.test(sentence)) {
+    return true;
+  }
+
+  return (
+    REQUEST_PATTERN.test(sentence) &&
+    (REFERRING_OPENING_PATTERN.test(sentence) ||
+      !isPlannableTask(sentence, classifyTask(sentence)))
+  );
+}
+
 // --- Tool: extract_repair_tasks -------------------------------------------
 
 /**
+ * `tasks` are what the plan is built on and scored against.
+ * `suggestedDiagnostics` are the brief's symptom and context sentences: shown
+ * with their hazard warnings, given no task id, so no claim can attach to one
+ * and nothing counts one as a repair. Its hazard and difficulty still count
+ * in readiness, exactly as they would in a task.
+ *
+ * A brief that ONLY describes symptoms has nothing else to plan, so its
+ * sentences stay tasks (the manuals are still searched) and each carries
+ * `suggestedDiagnostic: true`, which holds readiness at `not_ready`.
+ *
  * @param {{ brief?: string }} [args]
+ * @returns {{ tasks: any[], suggestedDiagnostics: any[] }}
  */
 export function extractRepairTasks({ brief } = {}) {
   const normalizedBrief = normalizeText(brief);
 
   if (!normalizedBrief) {
-    return { tasks: [] };
+    return { tasks: [], suggestedDiagnostics: [] };
   }
 
   // No fallback to the whole brief when nothing survives the fragment filter.
   // The old fallback guaranteed at least one task for ANY non-blank brief, so
   // "help" became a task titled "help" and the zero-task readiness branch could
   // never be reached.
-  const fragments = splitBriefIntoFragments(normalizedBrief).flatMap((fragment) =>
-    splitOnConjunctions(fragment)
+  const sentences = splitBriefIntoFragments(normalizedBrief);
+  const fragments = sentences
+    .filter((sentence) => wordCount(sentence) >= 3)
+    .flatMap((sentence) => splitOnConjunctions(sentence));
+  // "They are due" right after a symptom asks for work on what the symptom named;
+  // after a repair ("Change the oil. It is due.") it is only background.
+  const canSuggest = !sentences.some(
+    (sentence, index) =>
+      isRequestWithoutOwnSubject(sentence) ||
+      (index > 0 &&
+        DUE_CLAUSE_PATTERN.test(sentence) &&
+        isSymptomOrContext(sentences[index - 1]))
   );
 
-  const tasks = [];
+  const planned = [];
   const seen = new Set();
 
   for (const fragment of fragments) {
@@ -351,8 +476,8 @@ export function extractRepairTasks({ brief } = {}) {
     const { system } = classification;
     const clauses = describeClauses(fragment);
 
-    tasks.push({
-      id: tasks.length + 1,
+    planned.push({
+      isSuggestion: canSuggest && isSymptomOrContext(fragment),
       title,
       system,
       difficulty: detectDifficulty(fragment),
@@ -368,7 +493,29 @@ export function extractRepairTasks({ brief } = {}) {
     });
   }
 
-  return { tasks };
+  const symptomOnly = planned.length > 0 && planned.every((entry) => entry.isSuggestion);
+  const tasks = [];
+  const suggestedDiagnostics = [];
+
+  for (const { isSuggestion, ...entry } of planned) {
+    if (isSuggestion && !symptomOnly) {
+      suggestedDiagnostics.push({
+        title: entry.title,
+        system: entry.system,
+        difficulty: entry.difficulty,
+        safetyFlags: entry.safetyFlags,
+        safetyCritical: entry.safetyCritical,
+      });
+    } else {
+      tasks.push({
+        id: tasks.length + 1,
+        ...entry,
+        ...(symptomOnly ? { suggestedDiagnostic: true } : {}),
+      });
+    }
+  }
+
+  return { tasks, suggestedDiagnostics };
 }
 
 // --- Tool: search_repair_docs ---------------------------------------------
@@ -605,6 +752,13 @@ function resolveTaskSafety(task) {
  * else, including leaving it out, counts as not confirmed. No production caller
  * can supply "confirmed" today, so `ready` is unreachable in the app (PL-1).
  *
+ * `suggestedDiagnostics` are not repairs, so they add a line saying they were
+ * not planned (PL-2). Their hazards and their difficulty count exactly as a task's
+ * do, in the safety and skill rows (owner decisions, 2026-12-26), so moving a
+ * sentence out of the task list cannot raise either. Tasks
+ * that are themselves suggestions (a symptom-only brief) name no repair, so they
+ * score nothing and stay `not_ready`; their hazards still need acknowledging.
+ *
  * `tasks` is read-only here — accepted as `readonly` so a frozen, server-held
  * task list can be re-scored without being copied.
  *
@@ -613,6 +767,7 @@ function resolveTaskSafety(task) {
  *   requirements?: { tools: any, parts: any } | null,
  *   evidenceStatus?: string | null,
  *   procedureCompleteness?: string,
+ *   suggestedDiagnostics?: readonly any[],
  * }} [args]
  */
 export function checkRepairReadiness({
@@ -622,6 +777,7 @@ export function checkRepairReadiness({
   requirements = null,
   evidenceStatus = null,
   procedureCompleteness = PROCEDURE_NOT_CONFIRMED,
+  suggestedDiagnostics = [],
 } = {}) {
   const procedureConfirmed = procedureCompleteness === PROCEDURE_CONFIRMED;
   const normalizedSkill = SKILL_RANK[skillLevel] ? skillLevel : "beginner";
@@ -636,7 +792,7 @@ export function checkRepairReadiness({
   // computed in extractRepairTasks from the full fragment, while criticality was
   // re-derived here from the (truncated) title plus the system name -- so a task
   // could be blocked with no warning, or warned about without blocking.
-  const assessed = tasks.map((task) => ({
+  const assessed = [...tasks, ...suggestedDiagnostics].map((task) => ({
     task,
     assessment: resolveTaskSafety(task),
   }));
@@ -645,7 +801,7 @@ export function checkRepairReadiness({
   const safetyCriticalTasks = assessed.filter(({ assessment }) => assessment.safetyCritical);
   const hasSafetyCritical = safetyCriticalTasks.length > 0;
   const safetyAcknowledged = ackSafety === true;
-  const overSkillTasks = tasks.filter(
+  const overSkillTasks = [...tasks, ...suggestedDiagnostics].filter(
     (task) => (DIFFICULTY_RANK[task.difficulty] || 1) > skillRank
   );
 
@@ -724,6 +880,12 @@ export function checkRepairReadiness({
     );
   }
 
+  for (const suggestion of suggestedDiagnostics) {
+    gaps.push(
+      `Suggested diagnostic action, not planned as a repair: "${suggestion.title}" Name the work in your brief to plan it.`
+    );
+  }
+
   let level = "not_ready";
   if (score >= 80) {
     level = "ready";
@@ -767,11 +929,23 @@ export function checkRepairReadiness({
     };
   }
 
+  // A symptom is not a repair to be ready for. The safety row keeps its real
+  // answer so the acknowledgment control and the rubric agree.
+  const namesNoRepair = tasks.every((task) => task.suggestedDiagnostic === true);
+
+  if (namesNoRepair) {
+    gaps.unshift(
+      "No repair was named in the brief, only symptoms, so readiness is not scored. Find the cause, then plan the repair it points to."
+    );
+  }
+
   return {
-    score,
-    level,
+    score: namesNoRepair ? 0 : score,
+    level: namesNoRepair ? "not_ready" : level,
     skillLevel: normalizedSkill,
-    rubric,
+    rubric: namesNoRepair
+      ? rubric.map((item) => ({ ...item, met: item.id === "safety_reviewed" && item.met }))
+      : rubric,
     gaps,
     safetyCritical: hasSafetyCritical,
     safetyAcknowledged: hasSafetyCritical ? safetyAcknowledged : true,
@@ -811,7 +985,7 @@ export function buildOwnerChecklist({
 
     return {
       taskId: task.id,
-      task: task.title,
+      task: taskLabel(task),
       system: task.system || assessment.system,
       owner,
       safetyCritical,
@@ -826,7 +1000,9 @@ export function buildOwnerChecklist({
       steps: [
         "Placeholder: review the source procedure and torque specs from the cited documents",
         "Placeholder: gather the required parts and tools",
-        owner === "DIY"
+        task.suggestedDiagnostic && owner === "DIY"
+          ? "Placeholder: find the cause of the symptom before choosing a repair"
+          : owner === "DIY"
           ? "Placeholder: perform the repair following all safety notes"
           : "Placeholder: schedule and hand off to a professional shop",
         "Placeholder: verify the fix and log the result",
@@ -843,8 +1019,13 @@ export function buildOwnerChecklist({
 
 // --- Tool: draft_handoff_notes --------------------------------------------
 
-export function draftHandoffNotes({ tasks = [], vehicle = "the vehicle", partsNeeded = "" } = {}) {
-  const taskTitles = tasks.map((task) => task.title);
+export function draftHandoffNotes({
+  tasks = [],
+  vehicle = "the vehicle",
+  partsNeeded = "",
+  suggestedDiagnostics = [],
+} = {}) {
+  const taskTitles = tasks.map(taskLabel);
   const systems = [...new Set(tasks.map((task) => task.system))];
 
   const partsShoppingList = [
@@ -862,6 +1043,7 @@ export function draftHandoffNotes({ tasks = [], vehicle = "the vehicle", partsNe
     `Systems involved: ${systems.join(", ") || "General"}`,
     "Requested work:",
     ...taskTitles.map((title) => `- ${title}`),
+    ...describeSuggestedDiagnostics(suggestedDiagnostics),
     "Please confirm diagnosis before replacing parts and share torque specs used.",
   ].join("\n");
 
@@ -1066,6 +1248,7 @@ export function createToolRegistry({
         tasks,
         skillLevel: trusted.skillLevel,
         ackSafety: trusted.safetyAcknowledged,
+        suggestedDiagnostics: trusted.suggestedDiagnostics,
       }),
     build_owner_checklist: () =>
       buildOwnerChecklist({
@@ -1078,6 +1261,7 @@ export function createToolRegistry({
         tasks,
         vehicle: trusted.vehicle,
         partsNeeded: args?.partsNeeded,
+        suggestedDiagnostics: trusted.suggestedDiagnostics,
       }),
   };
 }

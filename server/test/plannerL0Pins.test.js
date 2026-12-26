@@ -121,7 +121,7 @@ for (const row of CANONICAL) {
   });
 }
 
-// ---- 2 & 3. Rows asserting DESIRED behavior that fails today ----
+// ---- 2. Natural briefs, and rows asserting DESIRED behavior that fails today ----
 
 const flagFor = (ruleId) => SAFETY_RULES.find((rule) => rule.id === ruleId).flag;
 
@@ -167,24 +167,24 @@ const NATURAL = [
   },
 ];
 
+// Were `todo` rows (F3-phantom-task) until roadmap PL-2.
+for (const row of NATURAL) {
+  test(`a symptom/context sentence is not a repair task: ${row.id}`, () => {
+    const { tasks } = extractRepairTasks({ brief: row.brief });
+    const phantom = tasks.filter((t) => row.context.test(t.title)).map((t) => t.title);
+    const critical = tasks.filter((t) => t.safetyCritical).map((t) => t.title);
+    const strayCritical = critical.filter((title) => !row.repair.test(title));
+    assert.deepEqual(phantom, [], "a symptom/context sentence became a task");
+    assert.deepEqual(strayCritical, [], "a safety-critical task came from a non-repair sentence");
+    assert.equal(
+      critical.length,
+      row.criticalRepair ? 1 : 0,
+      "the repair's own safety-critical status changed"
+    );
+  });
+}
+
 const ROWS = [
-  ...NATURAL.map((row) => ({
-    id: row.id,
-    todo: "F3-phantom-task",
-    check() {
-      const { tasks } = extractRepairTasks({ brief: row.brief });
-      const phantom = tasks.filter((t) => row.context.test(t.title)).map((t) => t.title);
-      const critical = tasks.filter((t) => t.safetyCritical).map((t) => t.title);
-      const strayCritical = critical.filter((title) => !row.repair.test(title));
-      assert.deepEqual(phantom, [], "a symptom/context sentence became a task");
-      assert.deepEqual(strayCritical, [], "a safety-critical task came from a non-repair sentence");
-      assert.equal(
-        critical.length,
-        row.criticalRepair ? 1 : 0,
-        "the repair's own safety-critical status changed"
-      );
-    },
-  })),
   {
     id: "S4-brake-pads-flags-lifting-and-wheel-retention",
     todo: "F4-brake-lifting",

@@ -402,8 +402,42 @@ function TasksPanel({ tasks }) {
                 {task.system} · {labelize(task.difficulty)}
               </span>
             </div>
+            {task.suggestedDiagnostic ? (
+              <p className="mt-2 text-xs font-semibold text-slate-600">
+                Suggested diagnostic action, not a confirmed repair
+              </p>
+            ) : null}
             {task.safetyFlags?.length ? (
               <p className="mt-2 text-xs text-red-700">⚠ {task.safetyFlags.join(" ")}</p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </SectionCard>
+  );
+}
+
+// The brief's symptom sentences (PL-2). Kept apart from the tasks so none of
+// them reads as a repair. Their hazards and difficulty still count in readiness.
+function SuggestedDiagnosticsPanel({ suggestions }) {
+  if (!suggestions?.length) {
+    return null;
+  }
+
+  return (
+    <SectionCard
+      title="Suggested diagnostic actions"
+      description="Symptoms from your description. They were not planned as repairs or looked up in your documents. Their hazards and difficulty still count toward readiness. To plan one, name the work in your brief, for example “Diagnose the brake squeal”."
+    >
+      <ul className="space-y-2">
+        {suggestions.map((suggestion) => (
+          <li
+            key={suggestion.title}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"
+          >
+            <p className="font-semibold text-slate-900">{suggestion.title}</p>
+            {suggestion.safetyFlags?.length ? (
+              <p className="mt-2 text-xs text-red-700">⚠ {suggestion.safetyFlags.join(" ")}</p>
             ) : null}
           </li>
         ))}
@@ -1328,6 +1362,7 @@ export function RepairPlannerPage() {
           />
         ) : null}
         <TasksPanel tasks={artifacts?.tasks} />
+        <SuggestedDiagnosticsPanel suggestions={artifacts?.suggestedDiagnostics} />
         <HandoffPanel handoffNotes={artifacts?.handoffNotes} />
         <SourcesPanel citations={artifacts?.citations} />
       </div>

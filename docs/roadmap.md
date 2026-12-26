@@ -6,7 +6,7 @@
 > - **Covers:** August 2026 → August 2027
 > - **Last reconciled:** 26 December 2026, against `main` at `8d1ae28` (PR #217), every merged PR
 >   since `cf6acf6` (#188–#217), and the one open PR, #210; **N4-CC** updated the same day by
->   PR #219. Section 0 is the plan of record;
+>   PR #219 and **PL-2** by PR #220. Section 0 is the plan of record;
 >   sections 1–8 are the detail and history behind it.
 > - **Supersedes:** [`docs/archive/roadmap-v1.md`](archive/roadmap-v1.md) and the strategy review in [`docs/archive/strategy-review-2026-08.pdf`](archive/strategy-review-2026-08.pdf)
 
@@ -45,7 +45,7 @@ The app is local-only, so "deployment" means **Running**. Google Cloud deploymen
 - CI passed on `main` for all four of those merges. The last full local gate is the one #217 reports: server 2,934 pass, **0 fail**, 33 `todo`, 2 skipped; client 553 pass; build and smoke pass. It was not re-run for this reconciliation, and `backup:drill` last ran locally on 2026-12-11 (passed); CI runs it on every PR.
 - The answer-eval suite has **47 cases, 14 of them verified** (`VERIFIED_IDS` in `server/test/answerQualityCases.test.js`).
 - `RERANK_ENABLED` and `ASK_EVIDENCE_CONTRACT` are both still in the code (N6 not started). No browser view of document health exists (N8 slice 1 only). No bulk re-chunk/re-embed command exists (M3 not started). No test pinned compound claims (N4-CC) at that commit; PR #219 adds them.
-- Symptom sentences becoming tasks (PL-2) is pinned by the five `F3-phantom-task` rows in `server/test/plannerL0Pins.test.js`. Four kinds of planner task-subject row stay `todo` by owner decision: reversed wording, synonyms, heading punctuation, and tool/part requirements (`server/test/repairPlanEvidenceContract.test.js`).
+- Symptom sentences becoming tasks (PL-2) was pinned at that commit by the five `F3-phantom-task` rows in `server/test/plannerL0Pins.test.js`; PR #220 makes them ordinary tests. Four kinds of planner task-subject row stay `todo` by owner decision: reversed wording, synonyms, heading punctuation, and tool/part requirements (`server/test/repairPlanEvidenceContract.test.js`).
 
 **Confirmed by read-only checks of the live library** (its database file is byte-identical on 2026-12-11 and 2026-12-26, so the earlier checks still hold):
 
@@ -73,7 +73,7 @@ The app is local-only, so "deployment" means **Running**. Google Cloud deploymen
 | N5 P0 Variant details | Yes (#156) | Yes | n/a | **Not filled in** | In the owner's checkout; app not running |
 | N5 P2 stored scope | Yes (#182) | Yes | Yes (copy, 20,447/20,447) | **No**, 0 tagged | In the owner's checkout; app not running |
 | N5 P3 Ask applicability | **No**: PR #210 open, conflicting, merge blockers open | On its branch only | Offline on a copy (PR) | — | — |
-| PL-2 (symptoms as suggested actions) | **No**: uncommitted local work, no PR | — | — | n/a | — |
+| PL-2 (symptoms as suggested actions) | PR #220 | With #220 | Offline, and the pilot replayed; no live model run | n/a | **No** |
 | N9 planner baseline | Tooling yes (#175–#199) | Yes | Pilot only (one S1 run) | n/a | n/a |
 
 ### 0.4 Outstanding work register
@@ -86,7 +86,7 @@ future expansion. "Paid" means a provider call that needs the owner's approval i
 | ID | Item | Pri | Safety impact | User impact | Depends on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | N4-CC | Verify compound claims one specification at a time | P0 | High: a second specification rides through on the numeric check alone | A few correct multi-spec claims split or refused | None. Land it before #210 is rebased (same module) | **Done** (PR #219): every part given a figure is checked |
-| PL-2 | Planner: symptom-inferred tasks become suggested diagnostic actions | P1 | Medium: they currently become tasks, some safety-critical | Plans stop inventing repair requirements | None (PL-1 is merged) | Started, uncommitted; five `todo` rows pinned (spec D7) |
+| PL-2 | Planner: symptom-inferred tasks become suggested diagnostic actions | P1 | Medium: they currently become tasks, some safety-critical | Plans stop inventing repair requirements | None (PL-1 is merged) | **Done** (PR #220): kept apart from the repairs, with hazards and difficulty still counted |
 | N5-P3 | Ask refuses another engine's figure | P1 | High: other-engine figures verify today (partly reduced by the Track 1 archive) | Engine-scoped specs refused until 2ZR-FE is saved | Codex `scope-v3` design review; N4-CC lands first; OPS-2 | PR #210 open: conflicts in four files, four merge blockers |
 | OPS-2 | Save the 2ZR-FE engine code (and known variant details) in Settings | P1 | Without it, #210 refuses every engine-scoped spec (1,346 on the copy) | Settings edit by the owner | Needed the moment N5-P3 merges | Not done |
 | N5-BF | Apply the scope backfill to the live library at the tagger version that ships | P1 | Without it, the verifier reads each chunk's own text only | None visible | N5-P3 merged (its version replaces `scope-v1`); a current backup | Not applied |
@@ -120,7 +120,7 @@ future expansion. "Paid" means a provider call that needs the owner's approval i
 #### Acceptance criteria and the evidence to mark each item done
 
 - **N4-CC.** A claim that states two or more specifications is accepted only if each one passes every check on its own (number, unit, subject, row, condition); otherwise the claim is refused or split, never shown as verified as a whole. *Evidence:* `todo`-first oracle rows covering two-spec claims with one wrong subject, one wrong figure, and both correct; `eval:replay` on the newest capture; no change to single-spec verdicts in the oracle. **Done in PR #219** as "check every named part" (owner decision, 2026-12-26); a wrong part or figure refuses the whole claim. Two parts correctly paired with two rows are refused, not split. *Remaining limits, pinned as `todo`:* a second part with no figure of its own, and one part stated twice with its condition dropped the second time.
-- **PL-2.** A task derived from a symptom or context sentence is labelled a suggested diagnostic action. It never counts as a confirmed repair requirement, and never blocks or raises readiness as one. *Evidence:* the five `F3-phantom-task` rows (spec D7) pass; the five measured briefs replayed.
+- **PL-2.** A task derived from a symptom or context sentence is labelled a suggested diagnostic action. It never counts as a confirmed repair requirement, and never blocks or raises readiness as one. *Evidence:* the five `F3-phantom-task` rows (spec D7) pass; the five measured briefs replayed. **Done in PR #220**; by owner amendment (2026-12-26) a suggestion's hazard and difficulty still count in readiness as a task's do. *Accepted limit, pinned as `todo`:* the tools and parts a suggested job would need are not looked up.
 - **N5-P3.** The four Codex merge blockers and five design-doc residual risks are each fixed or ruled by the owner in writing; the branch is rebased onto `main` with no conflicts; the owner either accepts enforcing directly (#210 replaced the shadow phase with an offline measurement) or a shadow step runs first; OPS-2 is done before or with the merge. *Evidence:* the `N5-AP-*` oracle rows green, a free offline measurement on a library copy, the verified eval set still 14/14 at the next approved `eval:answers`, and the PR merged.
 - **N5-BF.** Run with the app stopped, after a backup made since the last library change, at the tagger version on `main`. *Evidence:* a read-only dry run afterwards reporting 0 chunks to tag, with embeddings unchanged.
 - **N10-T.** Each track is reviewed and approved on its own, archived with the command, and checked read-only afterwards (archive log, active counts, integrity check, protected documents still active). Document #1 is decided. *Evidence:* the operation id and Undo command recorded under N10.
@@ -138,7 +138,7 @@ future expansion. "Paid" means a provider call that needs the owner's approval i
 
 Dependency-aware, highest risk first. Items on the same step can run in parallel only where noted.
 
-1. **N4-CC** (Ask verifier, free and offline): done in PR #219. **PL-2** (planner, different files) is already started and can finish in parallel.
+1. **N4-CC** (Ask verifier, free and offline): done in PR #219. **PL-2** (planner, different files): done in PR #220.
 2. **N5-P3 design review → revise #210.** The independent review of the `scope-v3` proposal, then rebase onto `main` once N4-CC has landed (to avoid resolving the verifier conflicts twice), fix the blockers, OPS-2, merge. Then **N5-BF** at the shipped tagger version.
 3. **N10-T**, one approved track at a time. Nothing blocks it but approval, and it can overlap with steps 1 and 2.
 4. **EV-1** (paid, approval), then **N6-R** (paid, approval) on the same cleaned library.
@@ -161,7 +161,7 @@ Recorded 11 December 2026:
 6. **Compound claims.** The whole claim is verified only if every part it gives a figure to is named with that figure (N4-CC, done in PR #219).
 7. **N4-U9.** Fail closed where a table row's attribution cannot be established reliably; measure the impact before choosing the permanent approach (settled by decision 12).
 8. **Planner status.** Distinguish verified individual facts from a complete, actionable repair procedure (PL-1; detail in decision 13).
-9. **Symptom-inferred tasks.** Treated as suggested diagnostic actions, not confirmed repair requirements (PL-2; settles spec decision D7's direction).
+9. **Symptom-inferred tasks.** Treated as suggested diagnostic actions, not confirmed repair requirements (PL-2, done in PR #220; settles spec decision D7).
 10. **Citations.** Show readable document titles, original filenames, and page references where available (CIT-1; carries audit decision D5).
 11. **Baseline 6a.** Deferred until the library cleanup and the implementation changes above are complete.
 
@@ -932,7 +932,7 @@ task-subject check needed only one shared word, `belt` (found by 2a; **fixed**: 
 when the evidence prints it only with a different modifier than the task, `subject_missing`; the same claim
 filed as a procedure, and a shared modifier word such as "engine", were closed by PL-3 below); a symptom
 or context sentence after the repair ("They squeal when I brake.") became an extra, sometimes
-safety-critical, task in five of five briefs (spec decision D7: now PL-2, pinned as five `todo` rows); and
+safety-critical, task in five of five briefs (spec decision D7, settled by PL-2 below); and
 whether `verified` / `ready` should require a complete procedure was spec decision D6, settled by PL-1.
 
 *PL-1, facts verified is not procedure complete (owner decision 2026-12-11; design approved
@@ -963,6 +963,24 @@ the library), synonyms (S-5, 5 rows) and heading punctuation (S-6, 1 row), both 
 and a new row, S-7, for tool and part requirements, which are not matched because an honest "10 mm
 socket" rarely names the task's part. *Not changed:* the planner's instructions to the model still
 describe the task match for a `numeric_spec` only.
+
+*PL-2, a symptom is not a repair (owner decision 2026-12-11; rule approved 2026-12-25, amended
+2026-12-26; **done**).* A brief sentence that only describes a symptom or background is a suggested diagnostic action, not a
+task: it cannot be cited and never counts toward coverage or the tool and part rows. Its hazard
+and its difficulty count in readiness as they did when it was a task (the amendments), and it is shown
+with its hazard warning on the page, in the plan text, the handoff, and the saved checklist's notes. A
+sentence that asks for work, names a failed part, or is unclear stays a task. A brief that names no
+repair is still searched, but its tasks are labelled suggested diagnostic actions and it always reads
+`not_ready`, 0. *Evidence:* the five D7 rows in `server/test/plannerL0Pins.test.js` are ordinary tests;
+`server/test/plannerSuggestedDiagnostics.test.js` covers the rest. Run offline with the repair itself
+fully covered, all five briefs go `partial` → `facts_verified` and no readiness score or level changes. `eval:planner:replay` gives
+the same output before and after on the synthetic capture (0 changes) and the pilot capture (0 of 23
+verdicts, 0 statuses, 0 readiness levels; its 1 changed draft note is PL-1's). *Cost, accepted:* a
+suggestion is not looked up in the manuals, and a real job worded only as a symptom ("The water pump is
+leaking.") beside a named repair becomes one. "Change the oil. The water pump is leaking."
+scores as it did before PL-2 at every skill level, acknowledged or not, except that tools and parts the
+pump would have been found missing are no longer looked up (up to 20 points each; a known gap the
+owner accepted 2026-12-26, `todo` rows `PL2-requirements`). *Left open:* unusual wording is still read as a task.
 
 **N10 — Vehicle-specific library cleanup (soft archive).**
 *Problem:* the library holds documents for other plants, other engines, and equipment the car does
