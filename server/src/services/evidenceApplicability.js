@@ -321,7 +321,9 @@ const LABEL_COLON = /^\s*(?:engines?|models?)?\s*\)?\s*:/i;
 // "(for X)" closing a printed heading: "1. REMOVE COVER (for X)", "INSTALL
 // COMPRESSOR ASSEMBLY (for X)". After any other words it is part of a sentence.
 const HEADING_BEFORE = /(?:\b\d{1,3}\.\s+[A-Z]{2,}|\b[A-Z]{2,}[A-Z/-]*\s+[A-Z]{2,}[A-Z/-]*)\s*\(\s*for\s*$/;
-const NUMBERED_HEADING_BEFORE = /\b\d{1,3}\.\s+[A-Z][A-Z\s/-]*\(\s*for\s*$/;
+// The same heading naming another engine counts with or without the "for".
+const OTHER_HEADING_BEFORE = /\b[A-Z]{2,}[A-Z/-]*\s+[A-Z]{2,}[A-Z/-]*\s*\(\s*(?:for\s*)?$/;
+const NUMBERED_HEADING_BEFORE = /\b\d{1,3}\.\s+[A-Z][A-Z\s/-]*\(\s*(?:for\s*)?$/;
 // The owner's title must read as one: a title in parentheses is followed by the
 // article's first capitalized heading or step, and a diagram title opens with
 // the code. "Use the same tool (2ZR-FE)." after a breadcrumb is neither.
@@ -332,15 +334,14 @@ const DIAGRAM_TITLE_AFTER = /^[^>]*>\s*(?:$|[A-Z0-9(<])/;
 // owner's label speaks for as little as possible; a label after a figure is
 // looked for past the period of an abbreviated unit ("0.08 in. (for 2AZ-FE)").
 const SENTENCE_END = /[.;](?=\s+[A-Z0-9(<*])/;
-const LONG_SENTENCE_END =
-  /(?<!\b(?:[Ii]n|[Ff]t|[Ll]bs?|lbf|[Qq]ts?|gal|oz|pt|Imp|No|[Aa]pprox|[Mm]ax|[Mm]in))\.(?=\s+[A-Z0-9(<*])|;(?=\s+[A-Z(<])/;
+const LONG_SENTENCE_END = /\.(?=\s+[A-Z0-9(<*])|;(?=\s+[A-Z(<])/g;
+const ABBREVIATION_BEFORE = /\b(?:in|ft|lbs?|lbf|qts?|gal|oz|pt|imp|U\.S|no|approx|max|min)$/i;
 // A label after text is closed when only lower-case words follow it up to a mark.
 const CLOSED_LABEL_AFTER = /^[^.;,:A-Z\d]{0,40}(?:[.;,]|$)/;
-const WRAPPED_LABEL_BEFORE = /(?:[([]|\b(?:for|on|with))\s*(?:the\s+)?$/i;
-// Between a figure and a label naming its engine: its unit, conversions, and
-// plain words, but no new row, part, or heading, which start with a capital.
-const UNIT_CAPITALS = /\b(?:N|Nm|V|L|C|F|US|U\.S|Imp|MPa|Pa|A|W)\b|kPa/g;
-const NEW_ITEM = /[A-Z]/;
+const COMPARISON_BEFORE = /\b(?:the|a|an|as|than|like|both|same|other)\s+$/i;
+// What starts a new row, part, or heading between a figure and a label: a
+// capitalized word, or two in capitals. A qualifier ("BTDC", "A/T") is neither.
+const NEW_ITEM = /\b(?!(?:Imp|Qts?|Lbs?|Ft|Nm)\b)[A-Z][a-z]{2,}|\b[A-Z]{3,}\s+[A-Z]{3,}/;
 const LABEL_WORDS_BEFORE_FIGURE = /^\s*(?:engines?|models?)?\s*[):]*\s*$/i;
 
 // The manuals sometimes shorten a code to its family ("2AZ:"), which the tagger
@@ -393,16 +394,33 @@ const isNegated = (text, marker) =>
 /** Whether a label rules the owner's engine out: another's, or "not for" the owner's. */
 const isAgainstOwner = (value, negated, ownerEngine) => (value === ownerEngine ? negated : !negated);
 
-/** Offset where the sentence holding `from` ends. */
-function sentenceEnd(text, from, pattern = SENTENCE_END) {
-  const end = text.slice(from).search(pattern);
+/** Offset where the sentence holding `from` ends, by the shorter reading. */
+function sentenceEnd(text, from) {
+  const end = text.slice(from).search(SENTENCE_END);
   return end < 0 ? text.length : from + end;
+}
+
+/** The same by the longer reading: not at an abbreviation, nor inside parentheses. */
+function longSentenceEnd(text, from) {
+  for (const { index } of text.slice(from).matchAll(LONG_SENTENCE_END)) {
+    const before = text.slice(from, from + index);
+    if (!ABBREVIATION_BEFORE.test(before.slice(-8)) && openParenthesis(before) < 0) {
+      return from + index;
+    }
+  }
+  return text.length;
+}
+
+/** Where the last "(" still open at the end of the text is, or -1. */
+function openParenthesis(text) {
+  const open = text.lastIndexOf("(");
+  return open > text.lastIndexOf(")") ? open : -1;
 }
 
 /** Offset where the sentence holding `at` starts, by the longer reading. */
 function sentenceStart(text, at) {
   let start = 0;
-  for (let end = sentenceEnd(text, 0, LONG_SENTENCE_END); end < at; end = sentenceEnd(text, start, LONG_SENTENCE_END)) {
+  for (let end = longSentenceEnd(text, 0); end < at; end = longSentenceEnd(text, start)) {
     start = end + 1;
   }
   return start;
@@ -420,7 +438,7 @@ const isHeading = (text, marker) =>
 function labelsFollowFigures({ text, markers }, at) {
   const headings = markers.filter((marker) => marker.end <= at && isHeading(text, marker));
   const start = Math.max(sentenceStart(text, at), headings.length ? headings[headings.length - 1].end : 0);
-  const first = markers.find((marker) => marker.start >= start);
+  const first = markers.find((marker) => marker.start >= start && marker.kind !== "diagram_title");
 
   return Boolean(first) && !LABEL_COLON.test(text.slice(first.end, first.end + 24)) && /\d/.test(text.slice(start, first.start));
 }
@@ -509,7 +527,7 @@ function labelledEngineAt(page, offset) {
       const before = text.slice(Math.max(0, marker.start - 60), marker.start);
       block = "other";
       title = isTitle(marker.kind) ? "other" : title;
-      section = HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before) ? "other" : section;
+      section = OTHER_HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before) ? "other" : section;
     } else if (marker.value === ownerEngine) {
       const reach = ownerLabelReach(page, marker);
       // A breadcrumb's title comes before any row in its article.
@@ -532,8 +550,20 @@ function labelledEngineAt(page, offset) {
   return offset <= sentence ? "owner" : block || section || title;
 }
 
-/** Whether the text between a figure or instruction and a label starts no new item. */
-const staysWithLabel = (between) => !NEW_ITEM.test(between.replace(UNIT_CAPITALS, " "));
+/**
+ * How a label stands to the figure or instruction `between` starts after:
+ * "wrapped" as its own ("(for X)", "(Models with X)", "for X"), "bare", or null
+ * when a new row, part, or heading starts first.
+ */
+function labelAfter(between) {
+  const open = openParenthesis(between);
+  const plain = (open < 0 ? between : between.slice(0, open)).replace(/\([^()]*\)/g, " ");
+
+  if (NEW_ITEM.test(plain)) {
+    return null;
+  }
+  return open >= 0 || /(?<!\b(?:as|than|like)\s+)\b(?:for|on|with)\s+(?:the\s+)?$/.test(between) ? "wrapped" : "bare";
+}
 
 /**
  * Whether a label printed after the figure at `offset` names that figure's
@@ -547,13 +577,15 @@ const staysWithLabel = (between) => !NEW_ITEM.test(between.replace(UNIT_CAPITALS
 function ruledOutAfterFigure(page, offset) {
   const { text, ownerEngine, markers } = page;
   const next = markers.find((marker) => marker.start > offset);
+  const label = next ? labelAfter(text.slice(offset, next.start)) : null;
 
   if (
     !next ||
-    next.start > sentenceEnd(text, offset, LONG_SENTENCE_END) ||
+    next.kind === "diagram_title" ||
+    next.start > longSentenceEnd(text, offset) ||
     !isAgainstOwner(next.value, isNegated(text, next), ownerEngine) ||
     LABEL_COLON.test(text.slice(next.end, next.end + 24)) ||
-    !staysWithLabel(text.slice(offset, next.start))
+    !label
   ) {
     return false;
   }
@@ -564,29 +596,38 @@ function ruledOutAfterFigure(page, offset) {
   }
 
   return (
-    WRAPPED_LABEL_BEFORE.test(text.slice(offset, next.start)) ||
+    label === "wrapped" ||
     CLOSED_LABEL_AFTER.test(text.slice(next.end, next.end + 60)) ||
     labelsFollowFigures(page, offset)
   );
 }
 
-/** Whether a "(for X)" printed after an instruction the quote holds rules the owner's engine out. */
+/**
+ * Whether a label printed after an instruction the quote holds rules the
+ * owner's engine out: "... (for 2AZ-FE)", or a bare code closing it, unless the
+ * code is only compared with ("as on the 2AZ-FE.").
+ */
 function ruledOutAfterStatement({ text, ownerEngine, markers }, span) {
-  const end = sentenceEnd(text, span.end - 1, LONG_SENTENCE_END);
+  const end = longSentenceEnd(text, span.end - 1);
 
   return markers.some((marker) => {
-    if (marker.start <= span.start || marker.start > end || !isAgainstOwner(marker.value, isNegated(text, marker), ownerEngine)) {
+    if (
+      marker.start <= span.start ||
+      marker.start > end ||
+      marker.kind === "diagram_title" ||
+      !isAgainstOwner(marker.value, isNegated(text, marker), ownerEngine) ||
+      HEADING_BEFORE.test(text.slice(Math.max(0, marker.start - 60), marker.start)) ||
+      LABEL_COLON.test(text.slice(marker.end, marker.end + 24))
+    ) {
       return false;
     }
     const from = Math.max(sentenceStart(text, marker.start), span.start);
     const before = text.slice(from, marker.start);
-    return (
-      WRAPPED_LABEL_BEFORE.test(before) &&
-      hasContent(before) &&
-      !HEADING_BEFORE.test(text.slice(Math.max(0, marker.start - 60), marker.start)) &&
-      !LABEL_COLON.test(text.slice(marker.end, marker.end + 24)) &&
-      staysWithLabel(text.slice(Math.max(from, span.end), marker.start))
-    );
+    const label = labelAfter(text.slice(Math.min(Math.max(from, span.end), marker.start), marker.start));
+    const wrapped = label === "wrapped" || (label && labelAfter(before.slice(-20)) === "wrapped");
+    const closing = CLOSED_LABEL_AFTER.test(text.slice(marker.end, marker.end + 60)) && !COMPARISON_BEFORE.test(before);
+
+    return hasContent(before) && Boolean(label) && (Boolean(wrapped) || closing);
   });
 }
 

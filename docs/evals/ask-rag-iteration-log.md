@@ -5824,4 +5824,8 @@ failing-first test ("review B1" to "B3"). A second reviewer then found the same 
 title or row opened the sentence, so the rule became: a "(for X)" straight after a figure or
 instruction is its own label, whatever it is under. That reviewer's fuzz of 42,000 invented tables with
 labels after the figures: about half the 2AZ-FE figures read `applies` under three of seven heads
-before, 0 accepted after, and 0 claims refused on main accepted. The counts above are after both fixes. Real-library cost: see the entry added when the offline comparison is run.
+before, 0 accepted after, and 0 claims refused on main accepted. A third check, with its own
+generator, found that a qualifier between the figure and its label ("BTDC", "(M/T)", "U.S. Qts.", or
+the capital in "(For 2AZ-FE)") hid the label; what separates them is now a new part or heading, not
+any capital. The counts above are after all three fixes. All three reviewers were Claude agents
+that had not written the code, not a person or another model. Real-library cost: see the entry added when the offline comparison is run.

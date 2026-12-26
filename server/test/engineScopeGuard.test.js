@@ -276,3 +276,44 @@ test("a label straight after an instruction names its engine, whatever follows t
     refused(judge(chunk, STEP), chunk);
   }
 });
+
+test("a qualifier between a figure and its label does not hide the label", () => {
+  const timing = { quote: "Ignition timing 8 to 12 degrees", claim: "The ignition timing is 8 to 12 degrees." };
+  const idle = { quote: "Idle speed 650 rpm", claim: "The idle speed is 650 rpm." };
+  const coolant = { quote: "Coolant capacity 6.3 liters", claim: "The coolant capacity is 6.3 liters." };
+
+  for (const [chunk, item] of [
+    ["Checks. Ignition timing 8 to 12 degrees BTDC (for 2AZ-FE).", timing],
+    ["Vehicle > Engine > Ignition > Inspection (2ZR-FE) 1. INSPECT IGNITION TIMING Ignition timing 8 to 12 degrees BTDC (for 2AZ-FE).", timing],
+    ["(a) Connect the tester (for 2ZR-FE) (b) Ignition timing 8 to 12 degrees BTDC (for 2AZ-FE).", timing],
+    ["<2ZR-FE> Checks. Idle speed 650 rpm (A/T in N) (for 2AZ-FE) Next part", idle],
+    ["<2ZR-FE> Checks. Idle speed 650 rpm (Shift lever in Neutral) (for 2AZ-FE) Next part", idle],
+    ["(a) Connect the tester (for 2ZR-FE) (b) Coolant capacity 6.3 liters (M/T) (for 2AZ-FE) Next part", coolant],
+    ["Coolant capacity 20 liters (5.9 U.S. Qts.) (for 2ZR-FE) Coolant capacity 6.3 liters (5.9 U.S. Qts.) (for 2AZ-FE)", coolant],
+    ["<2ZR-FE> Torque. Oil drain plug 40 N*m (30 FT. LBS.) (SST: 09155. Socket) (for 2AZ-FE) Next part", FIGURE],
+    ["<2ZR-FE> Torque. Oil drain plug 40 N*m (For 2AZ-FE) Next part", FIGURE],
+    ["<2ZR-FE> Torque. Oil drain plug 40 N*m (FOR 2AZ-FE) Next part", FIGURE],
+    ["<2ZR-FE> Torque. Oil drain plug 40 N*m (Except 2ZR-FE) Next part", FIGURE],
+    ["<2ZR-FE> Torque. Oil drain plug 40 N*m (Models with 2AZ-FE) Next part", FIGURE],
+    ["<2ZR-FE> Torque. Oil drain plug 40 N*m (for 2.4L 2AZ-FE) Next part", FIGURE],
+    ["<2ZR-FE> Torque. Oil drain plug 40 N*m (Engine: 2AZ-FE) Next part", FIGURE],
+  ]) {
+    refused(judge(chunk, item), chunk);
+  }
+});
+
+test("a bare code closing an instruction is its label; a comparison is not", () => {
+  refused(judge(`<2ZR-FE> Assembly. ${STEP.quote} 2AZ-FE. Then wait.`, STEP));
+  refused(judge(`<2ZR-FE> Assembly. ${STEP.quote}, 2AZ-FE. Then wait.`, STEP));
+  assert.equal(judge(`${STEP.quote} as on the 2AZ-FE. Then wait.`, STEP), "not_stated");
+});
+
+test("an unnumbered heading covers its steps with or without 'for'", () => {
+  refused(judge("IGNITION SYSTEM (2AZ-FE) 1. REMOVE COIL Lift it out. 2. INSTALL PLUG Oil drain plug 40 N*m."));
+});
+
+test("a part or title between a figure and a label starts the next item", () => {
+  assert.equal(judge("Torque. Oil drain plug 40 N*m Oil filter (for 2AZ-FE) 25 N*m"), "not_stated");
+  assert.equal(judge("Torque. Oil drain plug 40 N*m INSTALL OIL FILTER (for 2AZ-FE) Use a new one."), "not_stated");
+  assert.equal(judge("<2ZR-FE> Oil drain plug 40 N*m <2AZ-FE> NOTICE: Use care."), "applies");
+});
