@@ -76,10 +76,11 @@ dead, broken, …). Anything else stays a repair task:
 **What a suggestion does.** It has no task id, so no claim can attach to one, and
 it never enters coverage, the evidence status, or the tool and part rows.
 **Its hazard and its difficulty count exactly as a task's do** (owner decisions,
-2026-12-26): the skill row is judged against it, and the safety row stays unearned and `ready` stays blocked until it is acknowledged. It is shown under "Suggested diagnostic actions" on the page and
-in the plan text, the mechanic handoff, and the saved checklist's notes (never
-as an item), each time with its hazard warning. Readiness adds one line saying
-it was not planned.
+2026-12-26): the skill row is judged against it, and the safety row stays
+unearned and `ready` stays blocked until it is acknowledged. It is shown under
+"Suggested diagnostic actions" on the page and in the plan text, the mechanic
+handoff, and the saved checklist's notes (never as an item), each time with its
+hazard warning. Readiness adds one line saying it was not planned.
 
 **A brief that names no repair** keeps its symptom sentences as tasks, so the
 manuals are still searched. Each carries `suggestedDiagnostic: true` and is
@@ -90,10 +91,11 @@ labelled "Suggested diagnostic action: …". Readiness is always 0 and
 manuals. A real job worded only as a symptom ("The water pump is leaking.")
 beside a named repair becomes a suggestion, so the tools and parts that job
 needs are never looked up. If they would have been found missing, the plan reads
-up to 20 points higher for each of the two rows; `ready` stays unreachable
-(`todo` rows `PL2-requirements` in `plannerSuggestedDiagnostics.test.js`). In the other direction, unusual wording ("I bought the brake pads last
-week.") is still a task. Naming the work ("Diagnose the brake squeal") always
-makes it one.
+up to 20 points higher for each of the two rows; `ready` stays unreachable. The
+owner accepted this known gap on 2026-12-26 (`todo` rows `PL2-requirements` in
+`plannerSuggestedDiagnostics.test.js`). In the other direction, unusual wording
+("I bought the brake pads last week.") is still a task. Naming the work
+("Diagnose the brake squeal") always makes it one.
 
 ### Trust boundary
 

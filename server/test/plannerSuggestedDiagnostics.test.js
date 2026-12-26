@@ -137,9 +137,9 @@ test("a suggestion without a hazard adds a line to readiness and changes nothing
   assert.equal(withSuggestion.level, "almost_ready");
 });
 
-// Owner decision, 2026-12-26: a hazard in a suggested action keeps the
-// acknowledgment and readiness requirements it had as a task. `asTasks` is the
-// task list this brief produced before PL-2.
+// Owner decisions, 2026-12-26: a suggested action's hazard and difficulty count
+// in readiness as they did when it was a task. `asTasks` is the task list this
+// brief produced before PL-2.
 const PUMP_BRIEF = "Change the oil. The water pump is leaking.";
 
 function pumpBeforeAndAfter({ skillLevel, ackSafety, ownRequirements = SATISFIED }) {
@@ -163,33 +163,33 @@ function assertNotRaised({ before, after }) {
   assert.ok(RANK[after.level] <= RANK[before.level], `level rose ${before.level} -> ${after.level}`);
 }
 
-for (const ackSafety of [false, true]) {
-  test(`the leaking water pump's hazard counts as it did as a task (acknowledged: ${ackSafety})`, () => {
-    // Intermediate skill, so the safety row is the only one the pump touches.
-    const { before, after } = pumpBeforeAndAfter({ skillLevel: "intermediate", ackSafety });
+// The scores this brief had before PL-2, with the tools and parts verified.
+for (const [skillLevel, unacknowledged, acknowledged] of [
+  ["beginner", 40, 60],
+  ["intermediate", 70, 90],
+  ["advanced", 70, 90],
+]) {
+  for (const ackSafety of [false, true]) {
+    test(`the leaking water pump scores as it did as a task (${skillLevel}, acknowledged: ${ackSafety})`, () => {
+      const { before, after } = pumpBeforeAndAfter({ skillLevel, ackSafety });
 
-    assertNotRaised({ before, after });
-    assert.equal(after.score, before.score);
-    assert.equal(after.level, before.level);
-    assert.equal(after.safetyCritical, true);
-    assert.equal(after.safetyAcknowledged, ackSafety);
-    assert.deepEqual(after.safetyFlags, before.safetyFlags);
-    assert.equal(after.gaps.some((gap) => /Safety-critical work detected/.test(gap)), !ackSafety);
-  });
+      assertNotRaised({ before, after });
+      assert.equal(after.score, ackSafety ? acknowledged : unacknowledged);
+      assert.equal(after.score, before.score);
+      assert.equal(after.level, before.level);
+      assert.equal(after.safetyCritical, true);
+      assert.equal(after.safetyAcknowledged, ackSafety);
+      assert.deepEqual(after.safetyFlags, before.safetyFlags);
+      assert.equal(after.gaps.some((gap) => /Safety-critical work detected/.test(gap)), !ackSafety);
+      assert.equal(
+        after.gaps.some((gap) => /water pump is leaking.*rated intermediate/.test(gap)),
+        skillLevel === "beginner"
+      );
+    });
+  }
 }
 
-// Owner decision, 2026-12-26: the suggestion's difficulty still counts too.
-for (const ackSafety of [false, true]) {
-  test(`a beginner's score does not rise because the pump is a suggestion (acknowledged: ${ackSafety})`, () => {
-    const { before, after } = pumpBeforeAndAfter({ skillLevel: "beginner", ackSafety });
-
-    assertNotRaised({ before, after });
-    assert.equal(after.score, before.score);
-    assert.ok(after.gaps.some((gap) => /water pump is leaking.*rated intermediate/.test(gap)));
-  });
-}
-
-// Known to fail: a suggestion is not looked up in the manuals, so tools and
+// Known gap, accepted by the owner 2026-12-26: a suggestion is not looked up, so tools and
 // parts its job would have needed are never found missing.
 for (const ackSafety of [false, true]) {
   test(`the pump's own missing tools and parts do not vanish (acknowledged: ${ackSafety})`, { todo: "PL2-requirements" }, () => {
