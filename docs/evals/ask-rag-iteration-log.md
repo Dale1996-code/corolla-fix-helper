@@ -5563,3 +5563,64 @@ The remaining risk is a table with two columns for each of three units and a row
 - Mutation check: each of seven guards fails at least one test when removed. The row check's guard failed
   none at first, so a row was added: a value readable only in another part's row.
 - Probe outputs quote real manual text and stayed in the session scratch folder; the snapshot was deleted.
+
+## 2026-12-26 — N4-CC: every part a compound claim gives a figure to must be in the quote
+
+**Kind:** Ask verifier change, offline only. No paid run and no model call. Base `0d107ac`.
+
+### The problem
+
+The subject check reads one part per claim. The row check (S1) already refused a claim whose figures sit in
+two rows of the quote, so the gap left was narrower than the roadmap said: a claim naming two parts that both
+lean on **one** printed row. Invented example: against "Oil pan drain plug torque 41 N*m (30 ft.*lbf)", the
+claim "drain plug to 41 N*m and oil filter cap to 30 ft-lbf" verified. So did a repeated figure, the two ends
+of a range, two tightening steps, a test temperature filed under another part, and two names joined over one
+figure.
+
+### Options compared
+
+40 invented claims (29 must be refused, 11 must be accepted); options A–C were scratch prototypes.
+
+| | Wrong accepted | Correct refused | Newly refused, of 137 accepted real claims | Newly refused, of 1,360 accepted page sentences |
+| --- | --- | --- | --- | --- |
+| Before | 17 | 2 | — | — |
+| A: refuse every two-part claim | 3 | 5 | 0 | 239 |
+| **B: check every named part (chosen)** | 3 | 2 | 0 | 12 |
+| C: split and check each figure | 3 | 0 | not run | not run |
+
+C also **accepts** claims refused today (two parts, two rows, correctly paired). The captures hold no such
+claim, so the extra acceptance had no measured benefit. **Decided 2026-12-26: B** (owner).
+
+### What shipped
+
+`checkClaimParts` runs last in `verifyEvidence`, so it can only add rejections. Reasons are
+`subject_mismatch` (`part_not_in_quote`) and `row_mismatch` (`part_not_in_row`). It differs from the
+prototype in three ways, each found by probing beyond the 40 cases and pinned in the oracle:
+
+- "drain" and "fill" stay in a part's name (the prototype reduced a drain plug and a fill plug to "plug").
+- Value words standing alone ("no more than", "a high of", "in metric units") are not parts.
+- Joined names are read from the claim's opening phrase. The prototype needed a word like "torque" after
+  them, so "Both the filter cap and the drain plug are tightened to 41 N*m" still verified against a quote
+  naming only the drain plug. A comma alone is not a list: reading it as one refused six correct
+  table-column claims ("For the sedan, the front ride height …"), which the existing controls caught.
+
+### Measured with the shipped code (old = `0d107ac`)
+
+| Probe | Claims | Accepted before | Newly refused | Newly accepted |
+| --- | --- | --- | --- | --- |
+| Six saved Ask captures, full verifier | 190 | 137 | **0** | 0 |
+| Active-library sentences with a unit-bearing figure, each quoting itself (copy of the 2026-12-10 backup database) | 2,099 | 1,360 | **12** | 0 |
+| The 40 invented claims: wrong accepted / correct refused | 40 | 17 / 2 | now 3 / 2 | — |
+
+The 12 were read by hand: 11 are garbled text from scanned wiring diagrams and one is a printed page header.
+None is a specification a reader would ask for.
+
+### What this does not establish
+
+- How often a model writes such a claim. None of the 190 did, so the change closes a rare gap.
+- The 3 still accepted add a part with no figure of its own ("the same as the filter cap", "… must be
+  replaced", "… and replace the gasket"). Two are pinned as `todo` oracle rows (`cc-limit-*`).
+- The invented claims were written with this check in mind; they show the shapes covered, not a rate.
+- A correct claim can be refused when it adds an unlisted word after a figure that the quote does not print,
+  or splits a shared name the page prints once ("the left and the right caliper bolts" against "caliper
+  bolt (left and right)").

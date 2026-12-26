@@ -4,7 +4,7 @@
 > Anything else that looks like a roadmap lives in [`docs/archive/`](archive/) and is history, not a plan.
 >
 > - **Covers:** August 2026 → August 2027
-> - **Last reviewed:** 17 November 2026, against `main` at `cf6acf6` (PR #187); **N4** updated 23 December 2026 for N4-U9, against `b8e9ac8`
+> - **Last reviewed:** 17 November 2026, against `main` at `cf6acf6` (PR #187); **N4** updated 26 December 2026 for N4-CC, against `0d107ac`
 > - **Supersedes:** [`docs/archive/roadmap-v1.md`](archive/roadmap-v1.md) and the strategy review in [`docs/archive/strategy-review-2026-08.pdf`](archive/strategy-review-2026-08.pdf)
 
 **Naming rule so this never gets confusing again:** the current roadmap is always this
@@ -45,7 +45,8 @@ state a plan imagined.
   engine speed, and temperature. For the claim shapes the parser recognizes, a matching
   number cannot certify a component the quote does not name — which is narrower than
   proving the number belongs to that component when one quote names several parts.
-  Unparsed claim shapes and compound claims are outside even that, and the Repair Planner
+  A claim giving figures to several parts has each part checked (N4-CC, December 2026).
+  Unparsed claim shapes are outside even that, and the Repair Planner
   does not use this guard: it has its own, task-based check (see below).
 - Backups snapshot a live database correctly, restore validates and rolls back, and a drill
   proves the round trip. `npm run backup` writes an archive to a folder you choose,
@@ -125,12 +126,12 @@ state a plan imagined.
   before a flowchart branch label ("GO TO STEP 10 A") still reads as a current. In the other
   direction, `mV` and `V`, `kΩ` and `Ω`, and `mA` and `A` are never converted into each
   other, so a claim restating its quote in the other unit is rejected rather than accepted.
-- **Compound claims get one subject.** The subject guard derives a single part name per
-  claim, so a claim stating two specifications — "the drain plug torque is 37 Nm and the
-  battery voltage is 12.6 volts" — has only one component compared with its quote; the
-  other rides through on the numeric check alone. This predates N4 (PR #122's guard behaves
-  identically) and was surfaced by the N4 review. The evidence contract asks the model for
-  atomic claims, but nothing enforces it. Deciding this is the one thing left in N4.
+- **A second part with no figure of its own is not checked.** Every part a claim gives a
+  figure to must be named in the quote (N4-CC, December 2026). Words that add a part or an
+  action without a figure — "…, the same as the filter cap", "… and replace the gasket" —
+  still ride along with a verified claim. In the other direction, a claim correctly pairing
+  two parts with two different table rows is refused, because one row must print every
+  figure of a claim; the evidence contract asks the model for atomic claims.
 - **A converted or rounded figure is refused, even when it is right.** Since Stage 2 of
   the 2026-10-18 audit (owner decision D1), every claimed number must be printed in its
   quote in the same unit; the `max(0.51 absolute, 2% relative)` tolerance and all unit
@@ -226,7 +227,7 @@ this alone.
 | N2 | Repair the eval suite's own defects | **Done** | Reduces |
 | N2.5 | Enforce T4 safety-system defeat refusal | **Done** | Slight increase (one leaf module) |
 | N3 | Repair history and maintenance records | **Done** | Increase (two migrations, one page) |
-| N4 | Close the two named evidence gaps | High — in progress | Slight increase |
+| N4 | Close the two named evidence gaps | **Done**, with the limits listed under N4 | Slight increase |
 | N5 | Applicability: say which variant a spec belongs to | High — **in progress** (P0–P2 done; classify and store only) | Slight increase |
 | N6 | Retire dormant flags and the legacy Ask path | Medium | **Reduces** |
 | N7 | Stop the four pages downloading the whole library | **Done**, except two unset budgets (response time, import throughput) | Slight increase |
@@ -421,7 +422,7 @@ organizational state and deliberately does not record a repair.
 cost tracking, maintenance reminders, service intervals, dashboard history widgets, and a
 vehicle-level current odometer.
 
-**N4 — Close the two named evidence gaps. In progress.**
+**N4 — Close the two named evidence gaps. Done, December 2026.**
 *Problem it solves:* electrical and rpm/temperature specifications (volts, ohms, rpm,
 degrees) still pass on a numeric match alone, with no check that the number belongs to the
 component being asked about. Extend the existing subject machinery to those families the
@@ -539,7 +540,7 @@ the owner's library: of 1,884 claims on 183 real quotes, wrong-unit accepts went
 correct claim was newly rejected, and 37,686 planner fragments were unchanged (see the
 [iteration log](evals/ask-rag-iteration-log.md)). It does not measure how often a model writes such
 a claim: no Ask capture was replayed.
-*Remaining before N4 is done:* compound claims, which needs its own reviewed change.
+*Remaining before N4 is done:* nothing; compound claims (**N4-CC**, below) was the last item.
 
 - **N4-U9 — rows the unit-column reader cannot place (safety-relevant): done, December 2026.** Where a row prints fewer or more numbers than its header has units, two rows run
   together with no label, a range or tolerance touches the row, the whole header is printed twice, or the
@@ -549,8 +550,13 @@ a claim: no Ask capture was replayed.
   (see the [iteration log](evals/ask-rag-iteration-log.md)). 26 of the 75 are on two active specification
   pages whose header repeats each unit side by side; that layout is now read (owner decision, 2026-12-25;
   three or more different units only), which recovered all 26 with no wrong claim accepted.
-- **Compound claims** — one decision: multi-specification claims, where one subject is derived per
-  claim (described in the known limitations above).
+- **N4-CC — compound claims (safety-relevant): done, December 2026.** The subject check read one part per
+  claim, so a second part leaning on the same printed row — its second unit, a repeated figure, a range end,
+  a second tightening step — verified without being in the quote. Every part given a figure must now be named
+  there (owner decision, 2026-12-26: check every part, rather than refuse all two-part claims or split them).
+  It only adds rejections. On 40 invented cases, wrong claims accepted went 17 → 3 and correct claims refused
+  stayed at 2; none of 137 accepted claims in six saved Ask captures changed (see the
+  [iteration log](evals/ask-rag-iteration-log.md)). The 3 are parts with no figure of their own.
 *What it still does not cover:* claim shapes with no parsable head noun keep the numeric
 check alone, as before.
 
