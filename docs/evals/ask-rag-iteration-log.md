@@ -5620,6 +5620,8 @@ None is a specification a reader would ask for.
 - How often a model writes such a claim. None of the 190 did, so the change closes a rare gap.
 - The 3 still accepted add a part with no figure of its own ("the same as the filter cap", "… must be
   replaced", "… and replace the gasket"). Two are pinned as `todo` oracle rows (`cc-limit-*`).
+- Conditions are read over the whole claim, not per part: "the front pad minimum thickness is 1.0 mm and the
+  front pad thickness is 0.04 in." still verifies. Also pinned (`cc-limit-condition-dropped-second`).
 - The invented claims were written with this check in mind; they show the shapes covered, not a rate.
 - A correct claim can be refused when it adds an unlisted word after a figure that the quote does not print,
   or splits a shared name the page prints once ("the left and the right caliper bolts" against "caliper

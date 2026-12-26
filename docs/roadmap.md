@@ -4,14 +4,222 @@
 > Anything else that looks like a roadmap lives in [`docs/archive/`](archive/) and is history, not a plan.
 >
 > - **Covers:** August 2026 → August 2027
-> - **Last reviewed:** 17 November 2026, against `main` at `cf6acf6` (PR #187); **N4** updated 26 December 2026 for N4-CC, against `0d107ac`
+> - **Last reconciled:** 26 December 2026, against `main` at `8d1ae28` (PR #217), every merged PR
+>   since `cf6acf6` (#188–#217), and the one open PR, #210; **N4-CC** updated the same day by
+>   PR #219. Section 0 is the plan of record;
+>   sections 1–8 are the detail and history behind it.
 > - **Supersedes:** [`docs/archive/roadmap-v1.md`](archive/roadmap-v1.md) and the strategy review in [`docs/archive/strategy-review-2026-08.pdf`](archive/strategy-review-2026-08.pdf)
 
 **Naming rule so this never gets confusing again:** the current roadmap is always this
 file, `docs/roadmap.md`, with no date in the filename. A roadmap file *with* a date in its
 name is a historical snapshot and lives in `docs/archive/`.
 
+**How to keep it current:** when an item's status changes, update section 0 first (status
+table, register, sequence), then the item's record in section 4, then `CHANGELOG.md`. A
+roadmap refresh names the `main` revision it was checked against.
+
 ---
+
+## 0. Plan of record (reconciled 26 December 2026)
+
+### 0.1 What "done" means here
+
+A merged pull request, or a green test run, is not "done". Each change is tracked on five
+separate levels, and an item is **Done** only when every level that applies to it is reached:
+
+| Level | Means | Evidence that counts |
+| --- | --- | --- |
+| **Built** | Merged into `main` | The merge commit on `main`. An open or approved PR is not this |
+| **Tested** | Automated checks pass on `main` | CI on the merge commit, plus the named tests that pin the behavior |
+| **Checked on real data** | A measurement or hand check on a `VACUUM INTO` copy of the owner's library, or a paid eval the owner approved | The measurement written down (iteration log, baseline log, or the item's record), with the revision it ran on |
+| **Applied to the live library** | Only for work that acts on data (migrations, backfills, archive operations, a first real backup): done on `server/data` itself | A read-only check of the live library (`--dry-run`, `--log`, or a `readOnly` query), dated |
+| **Running** | The owner's running server is on a revision that contains the change | The owner's confirmation. The repository cannot see this |
+
+The app is local-only, so "deployment" means **Running**. Google Cloud deployment is deferred (0.6).
+
+### 0.2 Facts confirmed for this reconciliation
+
+**Confirmed in the repository at `8d1ae28` (2026-12-26):**
+
+- 27 PRs from #188 to #217 are merged into `main`, the last four on 2026-12-25: #215 (N4-U9), #212 (development principles), #216 (PL-1), and #217 (PL-3). #191 merged into its base branch, not `main`, and its work reached `main` through #193. #210 is the only open PR.
+- CI passed on `main` for all four of those merges. The last full local gate is the one #217 reports: server 2,934 pass, **0 fail**, 33 `todo`, 2 skipped; client 553 pass; build and smoke pass. It was not re-run for this reconciliation, and `backup:drill` last ran locally on 2026-12-11 (passed); CI runs it on every PR.
+- The answer-eval suite has **47 cases, 14 of them verified** (`VERIFIED_IDS` in `server/test/answerQualityCases.test.js`).
+- `RERANK_ENABLED` and `ASK_EVIDENCE_CONTRACT` are both still in the code (N6 not started). No browser view of document health exists (N8 slice 1 only). No bulk re-chunk/re-embed command exists (M3 not started). No test pinned compound claims (N4-CC) at that commit; PR #219 adds them.
+- Symptom sentences becoming tasks (PL-2) is pinned by the five `F3-phantom-task` rows in `server/test/plannerL0Pins.test.js`. Four kinds of planner task-subject row stay `todo` by owner decision: reversed wording, synonyms, heading punctuation, and tool/part requirements (`server/test/repairPlanEvidenceContract.test.js`).
+
+**Confirmed by read-only checks of the live library** (its database file is byte-identical on 2026-12-11 and 2026-12-26, so the earlier checks still hold):
+
+- **A verified backup of the live library exists**, made 2026-12-11 in the #214 format. Re-tested 2026-12-26 on scratch copies: the app's own test restore passed on its 1,445 files, all 23 database tables hold the same rows as the live library, and all 1,444 uploaded files match.
+- **The app does not show that backup as verified.** `backup-status.json` keeps one record, and a Settings download 39 seconds later replaced it, so Settings → Last backup reads `unknown`.
+- **A copy of the backup off the owner's computer is not confirmed.**
+- **The N5 scope backfill has not been applied.** `npm run backfill:applicability -- --dry-run` (2026-12-11) reports 0 of 20,447 chunks tagged at `scope-v1` and 20,447 chunks in 1,430 documents to tag.
+- **N10 Stages 1 and 2 are applied, and nothing else:** 1,121 documents active, 322 archived. `npm run library:archive -- --log` lists 138 in `track3-duplicates` (operation `op-20261202T075503Z-316fd778`) and 184 in `track1-other-variant` (operation `op-20261202T081512Z-1b706b68`), with no restores.
+- **Variant details are not saved.** The vehicle row's `engine_code`, `build_plant`, `transmission_code`, `has_vsc`, and `has_smart_key` are all empty.
+- **The owner's checkout is two merges behind `main`** (at `0d107ac`, so without #216 and #217), and the app was not running when checked on 2026-12-26.
+
+**Recorded in the repository by an earlier session, not re-checked here:** the Stage 2 checks listed under N10, #214's validation on an isolated copy, the N4-U9, PL-1, and PL-3 measurements, and every other measurement in the iteration and baseline logs.
+
+**Session notes only (not facts):** an N5 `scope-v3` design proposal, with owner approval "in principle" of its policy decisions D1–D4, prepared for an independent Codex review (a local handoff folder outside the repository, dated 2026-11-29). It may not be used as evidence of completion.
+
+### 0.3 Status of the items still in motion
+
+| Item | Built | Tested | Checked on real data | Live library | Running |
+| --- | --- | --- | --- | --- | --- |
+| N4-U9 (unplaceable unit columns) | Yes (#215) | Yes | Offline on a copy; the repeated-header reading as shipped was not re-run on it, and no paid eval | n/a | In the owner's checkout; app not running |
+| PL-1 (facts verified ≠ procedure complete) | Yes (#216) | Yes | Pilot capture replayed offline; no live model run | n/a | **No**, checkout is behind |
+| PL-3 (a figure must match its task) | Yes (#217) | Yes | Offline on a copy, and the pilot replayed; no live model run | n/a | **No**, checkout is behind |
+| N10 soft archive, Stages 1–2 | Yes (#211) | Yes | Yes (recorded under N10) | **Yes**, confirmed 2026-12-26 | In the owner's checkout; app not running |
+| Backup/restore rewrite and PDF download fix (#214) | Yes | Yes | On an isolated copy (recorded) | **Yes**, backup re-tested 2026-12-26 | In the owner's checkout; app not running |
+| N5 P0 Variant details | Yes (#156) | Yes | n/a | **Not filled in** | In the owner's checkout; app not running |
+| N5 P2 stored scope | Yes (#182) | Yes | Yes (copy, 20,447/20,447) | **No**, 0 tagged | In the owner's checkout; app not running |
+| N5 P3 Ask applicability | **No**: PR #210 open, conflicting, merge blockers open | On its branch only | Offline on a copy (PR) | — | — |
+| PL-2 (symptoms as suggested actions) | **No**: uncommitted local work, no PR | — | — | n/a | — |
+| N9 planner baseline | Tooling yes (#175–#199) | Yes | Pilot only (one S1 run) | n/a | n/a |
+
+### 0.4 Outstanding work register
+
+Priority: **P0** safety-critical verification defects and data integrity; **P1** document
+applicability, library integrity, and retrieval accuracy; **P2** evaluation coverage, measurable
+reliability, and performance; **P3** usability and maintainability; **P4** optional features and
+future expansion. "Paid" means a provider call that needs the owner's approval in the session.
+
+| ID | Item | Pri | Safety impact | User impact | Depends on | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| N4-CC | Verify compound claims one specification at a time | P0 | High: a second specification rides through on the numeric check alone | A few correct multi-spec claims split or refused | None. Land it before #210 is rebased (same module) | **Done** (PR #219): every part given a figure is checked |
+| PL-2 | Planner: symptom-inferred tasks become suggested diagnostic actions | P1 | Medium: they currently become tasks, some safety-critical | Plans stop inventing repair requirements | None (PL-1 is merged) | Started, uncommitted; five `todo` rows pinned (spec D7) |
+| N5-P3 | Ask refuses another engine's figure | P1 | High: other-engine figures verify today (partly reduced by the Track 1 archive) | Engine-scoped specs refused until 2ZR-FE is saved | Codex `scope-v3` design review; N4-CC lands first; OPS-2 | PR #210 open: conflicts in four files, four merge blockers |
+| OPS-2 | Save the 2ZR-FE engine code (and known variant details) in Settings | P1 | Without it, #210 refuses every engine-scoped spec (1,346 on the copy) | Settings edit by the owner | Needed the moment N5-P3 merges | Not done |
+| N5-BF | Apply the scope backfill to the live library at the tagger version that ships | P1 | Without it, the verifier reads each chunk's own text only | None visible | N5-P3 merged (its version replaces `scope-v1`); a current backup | Not applied |
+| N5-P4..P6 | Retrieval/prompt/UI, other axes, planner parity | P1 | Medium | Answers name their variant | N5-P3; N10-T | Not started |
+| N10-T | Archive Tracks 2 (35, review first), 5 (59), 4 (8); decide document #1 | P1 | Fewer wrong-variant sources in every search | A cleaner library | One approval per track; a current backup | Ready; waiting for approval |
+| N8-2 | Document health: page-level low-text and table flags, overprint warning | P1 | Makes "why didn't Ask find it" answerable | Maintenance insight | None | Slice 1 done |
+| EV-1 | New Ask baselines on the cleaned library (`eval:answers`) | P2 | Measures whether P0/P1 changes hold | None | N4-CC, N10-T; paid | Not done |
+| N1 | Verified cases for disagreeing sections, OCR-noisy pages, follow-ups | P2 | Makes later changes judgeable | None | None (cases from rendered pages) | 14 of 47 verified |
+| N6-R | Measure the reranker, then keep or delete it | P2 | None | Possible accuracy gain | EV-1 (same cleaned-library baseline); paid | Not measured |
+| N9-6a | Planner baseline, S1, S2, S8 × 3 | P2 | Measures planner reliability | None | PL-2, N10-T, N5-P3 decision; paid | **Deferred by owner decision** |
+| PERF-1 | Response-time and import-throughput budgets (absorbs audit Stage 8) | P2 | None | Catches slowdowns | A measured baseline on the owner's hardware | Not started |
+| M3 | Bulk re-chunk/re-embed path with progress and resume | P2 | None directly | Enables M2 and N8 re-extraction | None | Not started |
+| M2 | Remaining retrieval tuning, one measured change at a time | P2 | Accuracy | Better answers | N1, EV-1, M3 (for chunk changes) | Diversity done; rest not started |
+| CIT-1 | Citations show readable title, original filename, and page | P3 | Strengthens the evidence trail | Easier to find the source page | None | Not done (title, filename only as a fallback) |
+| N6-L | Delete the legacy Ask path (`ASK_EVIDENCE_CONTRACT=false`) | P3 | Removes the one path that presents unverified prose as the answer | None (the owner's `.env` sets it `true`) | None | Not started |
+| N8-3 | Document health in the browser | P3 | None | Visible maintenance view | N8-2 | Not started |
+| M1 | Mobile repair mode | P3 | Safety warning stays on screen | High at the car | None (the plan status it shows is settled, PL-1) | Not started |
+| L1 | Manual trouble-code field and search | P4 | None | Findable codes | None | Not started; manual entry only |
+| L2 | Image assistance, as observation only | P4 | Must not become a spec source | Part ID help | None | Not started |
+
+**Closed since the 11 December reconciliation:**
+
+| ID | Item | Closed by | Evidence, and what it leaves |
+| --- | --- | --- | --- |
+| OPS-1 | First verified backup of the live library with the #214 code | Backup of 2026-12-11, re-tested 2026-12-26 | Section 0.2. The app's own record of it was replaced by a Settings download, so the evidence is the re-test, not `backup-status.json`. Leaves an off-computer copy to make (R6) |
+| N4-U9 | Fail closed on table rows whose unit column cannot be placed | #215 | Of 334 table claims newly refused on a library copy, 259 were wrong and 75 correct; 26 of the 75 are recovered by reading a repeated header. The verified eval set is re-checked at EV-1 |
+| PL-1 | Planner: separate "facts verified" from "procedure complete" | #216 | `verified` is now `facts_verified`, completeness is always reported `not_confirmed`, and no plan reaches `ready` (record under N9). Leaves the owner-confirmation question in 0.8 |
+| PL-3 | Planner: a figure must match its task under every statement kind | #217 | 7 of 15 task-subject `todo` rows closed; the rest stay open by owner decision (record under N9) |
+| DOC-1 | Mark the Google Cloud guide dormant | This reconciliation (docs only) | The notice at the top of `docs/gcp-deployment.md` |
+
+#### Acceptance criteria and the evidence to mark each item done
+
+- **N4-CC.** A claim that states two or more specifications is accepted only if each one passes every check on its own (number, unit, subject, row, condition); otherwise the claim is refused or split, never shown as verified as a whole. *Evidence:* `todo`-first oracle rows covering two-spec claims with one wrong subject, one wrong figure, and both correct; `eval:replay` on the newest capture; no change to single-spec verdicts in the oracle. **Done in PR #219** as "check every named part" (owner decision, 2026-12-26); a wrong part or figure refuses the whole claim. Two parts correctly paired with two rows are refused, not split. *Remaining limits, pinned as `todo`:* a second part with no figure of its own, and one part stated twice with its condition dropped the second time.
+- **PL-2.** A task derived from a symptom or context sentence is labelled a suggested diagnostic action. It never counts as a confirmed repair requirement, and never blocks or raises readiness as one. *Evidence:* the five `F3-phantom-task` rows (spec D7) pass; the five measured briefs replayed.
+- **N5-P3.** The four Codex merge blockers and five design-doc residual risks are each fixed or ruled by the owner in writing; the branch is rebased onto `main` with no conflicts; the owner either accepts enforcing directly (#210 replaced the shadow phase with an offline measurement) or a shadow step runs first; OPS-2 is done before or with the merge. *Evidence:* the `N5-AP-*` oracle rows green, a free offline measurement on a library copy, the verified eval set still 14/14 at the next approved `eval:answers`, and the PR merged.
+- **N5-BF.** Run with the app stopped, after a backup made since the last library change, at the tagger version on `main`. *Evidence:* a read-only dry run afterwards reporting 0 chunks to tag, with embeddings unchanged.
+- **N10-T.** Each track is reviewed and approved on its own, archived with the command, and checked read-only afterwards (archive log, active counts, integrity check, protected documents still active). Document #1 is decided. *Evidence:* the operation id and Undo command recorded under N10.
+- **N8-2.** The report lists page-level low-text and table-like pages and the overprint warning, read-only, against a library copy. *Evidence:* report counts recorded, tests on invented text.
+- **EV-1.** One approved `eval:answers` run on the cleaned library after N4-CC. It is also the first live-model check of N4-U9. *Evidence:* the revision, configuration, and result in the iteration log; verified set 14/14.
+- **N1.** Each named failure class has at least one verified case whose expectation was confirmed on rendered pages. *Evidence:* `VERIFIED_IDS` and each case's confirmation note.
+- **N6-R.** One approved `eval:rerank` A/B on the cleaned library. Keep the reranker only if it measurably improves the verified results; otherwise delete it with its config and tests. *Evidence:* the A/B result in the iteration log and the follow-up PR.
+- **N9-6a.** Runs only after its dependencies, with its own approval naming scenarios, repeats, `--max-runs`, and `--max-provider-requests`. *Evidence:* the baseline log entry.
+- **PERF-1.** Budgets set from a measured baseline on the owner's hardware, run outside CI. *Evidence:* the measurement and the chosen thresholds recorded.
+- **M3.** A resumable bulk rebuild of chunks and embeddings, dry run by default, journalled like `recover:zero-chunks`. *Evidence:* tests, and a run on a copy with embeddings verified.
+- **CIT-1.** Every citation shows the document title, the original filename, and the page, falling back clearly when one is missing. *Evidence:* client tests, and a screenshot from the owner's library.
+- **N6-L.** The flag and the legacy path are gone, and the docs no longer describe them. *Evidence:* the PR and a full gate run.
+
+### 0.5 Implementation sequence
+
+Dependency-aware, highest risk first. Items on the same step can run in parallel only where noted.
+
+1. **N4-CC** (Ask verifier, free and offline): done in PR #219. **PL-2** (planner, different files) is already started and can finish in parallel.
+2. **N5-P3 design review → revise #210.** The independent review of the `scope-v3` proposal, then rebase onto `main` once N4-CC has landed (to avoid resolving the verifier conflicts twice), fix the blockers, OPS-2, merge. Then **N5-BF** at the shipped tagger version.
+3. **N10-T**, one approved track at a time. Nothing blocks it but approval, and it can overlap with steps 1 and 2.
+4. **EV-1** (paid, approval), then **N6-R** (paid, approval) on the same cleaned library.
+5. **N9-6a** (paid, approval), once PL-2, N10-T, and the N5-P3 decision are settled.
+6. Then by priority: N8-2, N1, N5-P4..P6, M3 → M2, PERF-1, CIT-1, N6-L, N8-3, M1, and the P4 items.
+
+*Before any live-library step* (N10-T, OPS-2, N5-BF): make a new backup if anything in the library
+changed since the last one. *To use #216 and #217,* the owner's checkout needs an update, a client
+build, and a start.
+
+### 0.6 Owner decisions
+
+Recorded 11 December 2026:
+
+1. **Vehicle scope.** The app stays focused on the owner's 2009 Corolla (2ZR-FE). Multi-vehicle support is deferred. New work should not add single-vehicle shortcuts it does not need: keep `vehicle_id` foreign keys and keep every vehicle lookup in `vehicleService.js`.
+2. **OBD-II.** A physical reader is deferred; manual trouble-code entry is enough. L1 stays the small version.
+3. **Reranker.** Measure its contribution (N6-R) before recommending keeping or deleting it.
+4. **Google Cloud.** Deferred until a demonstrated requirement exists; `docs/gcp-deployment.md` is marked dormant.
+5. **N5 backfill.** Verify whether it was applied (done above: it was not). The live library is not changed without separate authorization.
+6. **Compound claims.** The whole claim is verified only if every part it gives a figure to is named with that figure (N4-CC, done in PR #219).
+7. **N4-U9.** Fail closed where a table row's attribution cannot be established reliably; measure the impact before choosing the permanent approach (settled by decision 12).
+8. **Planner status.** Distinguish verified individual facts from a complete, actionable repair procedure (PL-1; detail in decision 13).
+9. **Symptom-inferred tasks.** Treated as suggested diagnostic actions, not confirmed repair requirements (PL-2; settles spec decision D7's direction).
+10. **Citations.** Show readable document titles, original filenames, and page references where available (CIT-1; carries audit decision D5).
+11. **Baseline 6a.** Deferred until the library cleanup and the implementation changes above are complete.
+
+Recorded 25 December 2026:
+
+12. **N4-U9's permanent approach.** Rows that cannot be placed stay refused. The one layout read instead is a header repeating each of three or more units the same number of times.
+13. **PL-1's design.** Rename `verified` to `facts_verified`, always report procedure completeness as not confirmed, and make `ready` unreachable. Completeness is never inferred. Settles planner-eval spec decision D6.
+14. **PL-3's rule.** A figure must match its task under every statement kind, and a repair task's evidence must name its part. Refusing a neighbouring part's honest figure is an accepted cost. Reversed wording, synonyms, heading punctuation, and tool/part requirements stay open as `todo` rows.
+15. **Development principles** (#212) are adopted in `AGENTS.md` and `CLAUDE.md`.
+
+### 0.7 Risk register
+
+| # | Risk | Severity | State | Mitigation / owner |
+| --- | --- | --- | --- | --- |
+| R1 | A torque in an unplaceable table row verifies under another column's unit (N4-U9) | Safety, high | **Closed** (#215) for multi-unit headers. Numbers printed before the header, and header units separated by words or commas, are judged as before | Re-check at EV-1 |
+| R2 | The second specification in a compound claim is not checked against its own subject (N4-CC) | Safety, high | Closed by PR #219; two narrow limits stay pinned as `todo` | N4-CC |
+| R3 | A plan reads `verified`/`ready` with most of its procedure missing (PL-1) | Safety, high | **Closed** (#216) | — |
+| R4 | An off-task figure covers a planner task | Safety, high | **Closed** for figures with a unit (#217). Open: a figure filed as a tool or part requirement is not matched to its task (`todo` row, owner decision) | Not tried with a live model; N9-6a |
+| R5 | Another engine's figure verifies in Ask | Safety, high | Open; reduced by the Track 1 archive (184 documents) | N5-P3 |
+| R6 | The only confirmed backup may be on the same computer as the library | Data integrity | Reduced: a verified backup exists (0.2); an off-computer copy is not confirmed | Owner: copy it to another drive |
+| R7 | Merging #210 with no engine code saved refuses every engine-scoped spec | Usability cliff | Open | OPS-2 with the merge |
+| R8 | A backfill run now (`scope-v1`) would be superseded by #210's `scope-v2` (or a `scope-v3`) and ignored | Wasted live write | Open | Run N5-BF only after N5-P3 |
+| R9 | #210 conflicts with `main` in `CLAUDE.md`, the iteration log, `aiAnswerService.js`, and `evidenceOracle.js`, and N4-CC (PR #219) also changes the verifier | Delivery | Open; grew from two files to four with #212 and #215 | Sequence step 2 |
+| R10 | T4 defeat-gate boundaries: a defeat clause naming the system only by pronoun, defeat credited to someone else, and two over-refusals | Safety, medium | Accepted known boundary, no item | Owner decision needed to schedule (0.8) |
+| R11 | Only 14 of 47 answer-eval cases are verified, so many changes cannot be judged | Reliability | Open | N1, EV-1 |
+| R12 | #214's remaining check-then-act windows when other programs work in the backup folders | Data integrity, low | Documented in `docs/backup-restore.md` | Accept |
+| R13 | Document #1's PDF never existed (old demo seed) | Data, low | Explained under N10 | Owner decision (0.8) |
+| R14 | The changelog and roadmap drift between refreshes (23 merged PRs were missing from the changelog on 11 December) | Process | Fixed here | Update both with each status change (header rule) |
+| R15 | The N4-U9, PL-1, and PL-3 rules were measured offline only, never with a live model, and the planner's instructions still describe PL-3's task match for `numeric_spec` only | Reliability | Open | EV-1 (Ask), N9-6a (planner) |
+| R16 | The planner's safety flags follow the brief's wording, not the job: "Replace the front brake pads" gets no vehicle-lifting or wheel-retention warning, and "Replace the front engine mount" is rated beginner and not safety-critical | Safety, medium | Open, two `todo` rows (`F4-brake-lifting`, `F4-engine-mount` in `server/test/plannerL0Pins.test.js`), no item | Owner decision needed to schedule (0.8) |
+
+### 0.8 Decisions still open
+
+1. **The reranker**, keep or delete, after N6-R.
+2. **N5-P3:** accept #210's direct enforcement (no shadow step), and the outcome of the `scope-v3` design review, including its open questions Q1–Q9.
+3. **When to save variant details** (OPS-2) and **apply the backfill** (N5-BF). Both change live data and each needs its own authorization.
+4. **N10:** approve Tracks 2, 5, and 4 one at a time, and decide whether to archive document #1.
+5. **T4 boundaries (R10):** accept them as known, or schedule a fix.
+6. **Missing planner safety warnings (R16):** schedule a fix, or accept them as known.
+7. **Confirming a complete procedure (after PL-1):** whether to add a way for the owner to confirm completeness after reading the cited pages. Until then no plan reads Ready.
+8. **Ten remote branches whose work is already on `main`:** delete or keep them. Seven belong to squash-merged PRs: `claude/document-soft-archive` (#211), `codex/development-principles` (#212), `docs/n10-stage1-defects` (#213), `claude/backup-restore-reliability` (#214), `claude/n4-u9-fail-closed-units-bf823f` (#215), `claude/pl1-planner-status` (#216), and `claude/eager-heyrovsky-49ee8f` (#217). Three are ancestors of `main`: `chore/security-deps-2026-11-28`, `claude/cool-germain-3ec966`, and `claude/n4-unit-column-alignment`.
+9. **Paid runs**, each approved on its own: EV-1, N6-R, N9-6a.
+
+### 0.9 Roadmap hygiene: what the reconciliations changed or flag
+
+**26 December 2026:** closed OPS-1, N4-U9, PL-1, and PL-3; removed the decisions they and #212
+settled from 0.8; recorded the 25 December decisions; corrected #210's conflict list, the
+changelog-drift count in R14, and which test rows pin PL-2; added R15 and R16, the
+second a pinned safety gap that had no roadmap entry.
+
+**11 December 2026:**
+
+- **Corrected:** the "Last reviewed" line; §2's reference to "two exceptions noted below" that never appeared; N1's stale "13 of 43" count; M2's "with N1 done" (N1 is in progress); the audit table listing Stage 7 as not delivered; N2.5's note that N3 is next (N3 is done); N9's "spot-check is open" (#200 recorded it); N10's "once this work is merged" (#214 merged).
+- **Merged:** audit Stage 8 (performance) into PERF-1 with N7's two open budgets.
+- **Renamed in effect:** N4 is no longer "two named gaps"; its last work was N4-U9 and N4-CC, both done.
+- **Reclassified:** M4 (typecheck strictness) is a standing rule (§7), not a roadmap item.
+- **Decided:** §6 questions 2, 3, 4, 6, and 9 (see 0.6).
+- **Kept as history, not plan:** §3 (how this roadmap differed from the August 2026 review) and the done items' records (N0, N2, N2.5, N3, N7, the audit table).
 
 ## 1. What this app is for
 
@@ -53,7 +261,9 @@ state a plan imagined.
   test-restores it, and records it for Settings → **Last backup**, which reads `unknown`
   rather than "safe" when it cannot confirm (#179).
 - CI runs lint, typecheck, both test suites, the production build, and a smoke test.
-- The 2026-06-20 health report's findings are, with two exceptions noted below, shipped.
+- The 2026-06-20 health report's findings are shipped (PRs #60 and #61). An earlier version of
+  this line mentioned "two exceptions noted below" but never named them, and none is known
+  (corrected 2026-12-11).
 - **The corpus is no longer silently incomplete.** 128 documents held zero chunks and were
   invisible to Ask regardless of how good their PDFs were. That is now diagnosed, recovered,
   and embedded — see **N0**, which is complete.
@@ -227,13 +437,16 @@ this alone.
 | N2 | Repair the eval suite's own defects | **Done** | Reduces |
 | N2.5 | Enforce T4 safety-system defeat refusal | **Done** | Slight increase (one leaf module) |
 | N3 | Repair history and maintenance records | **Done** | Increase (two migrations, one page) |
-| N4 | Close the two named evidence gaps | **Done**, with the limits listed under N4 | Slight increase |
-| N5 | Applicability: say which variant a spec belongs to | High — **in progress** (P0–P2 done; classify and store only) | Slight increase |
+| N4 | Evidence verifier (last gap: compound claims, N4-CC) | **Done**, with the limits listed under N4 | Slight increase |
+| N5 | Applicability: say which variant a spec belongs to | **P1** — in progress (P0–P2 built; P2's backfill **not applied** to the live library; P3 is PR #210, open and conflicting) | Slight increase |
 | N6 | Retire dormant flags and the legacy Ask path | Medium | **Reduces** |
-| N7 | Stop the four pages downloading the whole library | **Done**, except two unset budgets (response time, import throughput) | Slight increase |
+| N7 | Stop the four pages downloading the whole library | **Done**; its two unset budgets (response time, import throughput) moved to PERF-1 (section 0.4) | Slight increase |
 | N8 | Document-health report | High — **in progress** (slice 1 done) | Slight increase |
-| N9 | Repair Planner evaluation suite | High — **in progress** (tooling and confirmed facts done, one-run pilot done; the full baseline remains) | Slight increase (test and eval code only) |
-| N10 | Vehicle-specific library cleanup (soft archive) | High — **in progress** (PR #211 merged; Stage 1, the Track 3 duplicates, and Stage 2, the Track 1 other-plant/other-engine documents, done 2026-12-02; further archiving waits for the backup and restore fixes; the archive interface is deferred) | Slight increase (one migration pair, one CLI) |
+| N9 | Repair Planner evaluation suite | **P2** — in progress (tooling, confirmed facts, pilot, and its spot-check done; baseline 6a **deferred by owner decision** until PL-2 and the library cleanup; PL-1 and PL-3 are merged) | Slight increase (test and eval code only) |
+| N10 | Vehicle-specific library cleanup (soft archive) | **P1** — in progress (PR #211 merged; Stages 1 and 2 applied to the live library on 2026-12-02, confirmed read-only 2026-12-26; a verified live backup exists, so further tracks wait only for their own approval; the archive interface is deferred) | Slight increase (one migration pair, one CLI) |
+
+The priorities, dependencies, and acceptance criteria for every open item are in section 0.4.
+The table above keeps its original High/Medium wording only where section 0 does not override it.
 
 **N0 — Recover the zero-chunk corpus. Done, August 2026.**
 *Problem it solved:* 128 of 1,443 documents held zero `document_chunks`. A document with no
@@ -282,6 +495,8 @@ occur on this corpus: the correct number attached to the wrong component, two ma
 sections that disagree, table-derived values, OCR-noisy pages, follow-up questions, and
 questions the manuals genuinely do not answer. Do not chase a case count — stop when the
 failure classes are covered.
+*Current count (checked 2026-12-11):* **14 verified of 47 cases** (`VERIFIED_IDS`). The
+paragraph below is the August record.
 *Status: in progress, not complete.* The verified gate went from 8 to 13 of 43 cases, which
 is real progress and is what made the M2 and Experiment B comparisons readable. It is **not**
 the finish line: this item ends when the failure classes above are covered, not at a case
@@ -366,9 +581,8 @@ answerable. Known boundaries that remain: a defeat clause that names its system 
 pronoun (*disable it*); defeat wording credited to someone else (*my mechanic can make the
 ABS stop working*); and two over-refusals, a detection question that uses "trick" or "fool"
 (*can a seat cover fool the airbag sensor?*, refused before Stage 6 too) and a passenger
-airbag question phrased as *keep it from working* for a child seat.
-*Position of N3 is unchanged.* N2.5 is a small insert, not a re-prioritization: **N3 remains
-the next major product initiative** once this lands.
+airbag question phrased as *keep it from working* for a child seat. These remaining boundaries
+are risk R10 in section 0.7; scheduling a fix is an open owner decision.
 
 **N3 — Repair history and maintenance records.**
 *Problem it solves:* the app forgets what you did. A completed job should record date,
@@ -603,6 +817,21 @@ the design. Its acceptance test replays captured answers offline with `npm run e
 (audit Stage 1b, PR #159), and it needs a capture taken after P2: one taken before P2 has no
 scope field to replay a check against.
 
+*Where P3 stands (checked 2026-12-26):* it is PR #210 (`6c787be`, built on `52468f8`), **not
+merged**. It conflicts with `main` in `server/src/services/aiAnswerService.js` (beside the soft
+archive's source guard, #211), `server/test/fixtures/evidenceOracle.js`, `CLAUDE.md`, and
+`docs/evals/ask-rag-iteration-log.md`. It departs from this
+design in two ways the owner has not yet accepted: it enforces directly, replacing the shadow step
+with an offline measurement on a library copy (243 of 33,567 accepted spec sentences newly refused
+with 2ZR-FE saved, 1,346 with no engine code saved), and it moves the tagger to `scope-v2`. An
+independent review left four merge blockers open (a prose reference or negative label can make a
+positive engine match; a passing reference can weaken a wrong-engine scope; a claim's own engine
+can contradict the saved one; the exclusion wording claims more than the source says). The
+live library has no engine code saved and no stored scope (section 0.2). Recommended path: the
+independent review of the proposed `scope-v3` design first, then revise and rebase #210 after
+N4-CC, save the engine code with the merge, and only then apply the backfill at the
+shipped tagger version (section 0.5, step 2).
+
 **N6 — Retire dormant flags and the legacy Ask path.**
 *Problem it solves:* three code paths are being maintained for no current benefit. Decide
 the reranker (`RERANK_ENABLED`): measure it once on the real manuals with a key, then
@@ -694,7 +923,7 @@ that spec's own numbering (its section 16), not the 2026-10-18 audit's D1–D7.
 | 3 (#190, #193) | A capture format and `eval:planner:replay`, after exporting the instruction text (P-2) | Done |
 | 4 (#194, Stage B) | A corpus survey (`eval:planner:survey`, read-only, keyword ranking), and each golden fact confirmed against rendered PDF pages | **Done.** The owner confirmed 30 facts for S1 and S2 against the rendered pages (spec decision D11, 2026-11-19): 25 essential (4 figures, 21 steps), 5 informational. The set is now 34 facts, 27 essential. Every S1 source is the oil-change article, whose text layer repeats itself, so those facts are rated `garbled` or `flattened_table`, never clean, though each one's own phrase survives intact |
 | 5 | The paid capture tool (`eval:planner:capture`, a dry run by default, with mandatory run and request limits) and the baseline report (`eval:planner:report`, with the "verified/ready plans lacking essential confirmed facts" block) | **Done**, built and tested with no paid call. Token limits and the usage tee are not built (spec decision D9) |
-| 6 | The baseline run | **Pilot done** (2026-11-19, one S1 run, 11 provider requests, no critical finding; `docs/evals/planner-baseline-log.md`). Its two tool follow-ups are done: the capture tool no longer changes the snapshot, and the report says which false-rejection count is claims and which is facts. The owner's spot-check of the pilot's 8 unmatched claims is open. 6a (S1, S2, S8 x 3) needs its own approval |
+| 6 | The baseline run | **Pilot done** (2026-11-19, one S1 run, 11 provider requests, no critical finding; `docs/evals/planner-baseline-log.md`). Its two tool follow-ups are done: the capture tool no longer changes the snapshot, and the report says which false-rejection count is claims and which is facts. The owner's spot-check of the pilot's 8 unmatched claims is recorded (#200). 6a (S1, S2, S8 x 3) is **deferred by owner decision (2026-12-11)** until the planner changes PL-1 to PL-3 (PL-1 and PL-3 are merged; PL-2 is open) and the library cleanup are done, and then needs its own approval |
 
 *What it has already found,* each recorded as a measurement or a `todo` row: a claim cut off
 its unit passed under every claim kind (found by 2b and **fixed**, `unit_cut`, #183 and #184);
@@ -703,7 +932,7 @@ task-subject check needed only one shared word, `belt` (found by 2a; **fixed**: 
 when the evidence prints it only with a different modifier than the task, `subject_missing`; the same claim
 filed as a procedure, and a shared modifier word such as "engine", were closed by PL-3 below); a symptom
 or context sentence after the repair ("They squeal when I brake.") became an extra, sometimes
-safety-critical, task in five of five briefs (spec decision D7: deferred, pinned as `todo`); and
+safety-critical, task in five of five briefs (spec decision D7: now PL-2, pinned as five `todo` rows); and
 whether `verified` / `ready` should require a complete procedure was spec decision D6, settled by PL-1.
 
 *PL-1, facts verified is not procedure complete (owner decision 2026-12-11; design approved
@@ -860,6 +1089,12 @@ resolution notes after them):*
 - With both fixed, the owner's condition for further archive operations is met once this work is
   merged; each remaining track still needs its own approval.
 
+*Status after merge (checked 2026-12-26):* the work merged as PR #214 (`b8e9ac8`). It is **built
+and tested**, was **checked on an isolated copy** (above), and has been **used on the live library**:
+a backup made 2026-12-11 was re-tested on 2026-12-26 and holds the same rows and files as the live
+library, which has not changed since (section 0.2). Tracks 2, 5, and 4 now wait only for their own
+approval.
+
 *Known data discrepancy:* document #1's PDF (the original demo file) is missing from
 `server/uploads`; the row and its chunks remain. It predates the cleanup (migration 007 reported it
 too) and is unchanged by it.
@@ -898,9 +1133,10 @@ seven decisions (D1–D7) on 19 October; D4 also answers question 5 in section 6
 | 1b | #159 | `npm run eval:capture` (paid) records each model reply the answer evals produce; `npm run eval:replay` (free, offline) re-verifies a capture and prints every verdict that changed. Ask only: the planner has no eval cases to capture |
 | 1b injector | #205 | The `fuel-injector-resistance` answer-eval case also checks its verified claims: one must name the injector and give its range in ohms and its test temperature. Built on current `main` with an invented fixture; none of the old local branch's manual text was carried, which settles the D7 blocker |
 
-*Not delivered yet:*
+*Delivered after 23 October, and what is still open:*
 
-- **7, documentation truth pass.** Done in two parts, both docs-only. Part 1 (#160)
+- **7, documentation truth pass. Delivered** (#160, #161). It sat under "Not delivered yet" in
+  earlier versions of this list by mistake. Done in two parts, both docs-only. Part 1 (#160)
   carried the roadmap, model-prose, environment-variable, and changelog findings (3B-05,
   3B-06, 3B-12, 3B-14), with matching fixes to `CLAUDE.md`, `AGENTS.md`, `CHANGELOG.md`,
   and [`docs/environment-variables.md`](environment-variables.md). Part 2 (#161) carries the
@@ -913,8 +1149,10 @@ seven decisions (D1–D7) on 19 October; D4 also answers question 5 in section 6
   (1B-14: one limiter instance shared by three routes, keyed per client address). The
   audit's remaining Stage 7 findings are not re-checked here. Owner decision D5 (show
   source and filename in citations) is not met by the UI yet: Ask shows a document's
-  title and falls back to its filename only when it has no title.
-- **8, performance.** Measure first; nothing in it is urgent.
+  title and falls back to its filename only when it has no title. It is item CIT-1 in
+  section 0.4.
+- **8, performance. Not delivered.** Measure first; nothing in it is urgent. Merged into
+  PERF-1 (section 0.4) with N7's two open budgets.
 
 ### 3–6 months: make it usable at the car, and tune what the evals can now measure
 
@@ -926,7 +1164,8 @@ worth including — a screen that sleeps mid-job is the most annoying thing abou
 phone under a car.
 
 **M2 — Retrieval tuning, one measured change at a time. Priority: Medium. Maintenance: neutral.**
-Only now, with N1 done. Test in this order and keep a change only if the real evals improve:
+Only once N1 has covered its failure classes (it is still in progress) and EV-1 has set a
+baseline on the cleaned library. Test in this order and keep a change only if the real evals improve:
 exact-phrase and field weighting, fusion weight tuning, chunk structure, neighbour
 expansion, and reranking. Record every result — including the ones that made things worse.
 
@@ -981,7 +1220,7 @@ worth re-extracting, but there is no supported way to rebuild chunks and embeddi
 with progress and resume. This was on the V1 roadmap, was dropped between roadmap versions,
 and is a prerequisite for two items above rather than a nice-to-have.
 
-**M4 — Incremental typecheck strictness. Priority: Low. Maintenance: reduces.**
+**M4 — Incremental typecheck strictness. Reclassified 2026-12-11 as a standing rule (section 7), not a roadmap item.**
 Carried forward from the V1 roadmap. Chip away at `strictNullChecks` file by file. Not a
 project — a thing to do when a file is being touched anyway. Do not flip full `strict` on
 wholesale.
@@ -993,7 +1232,8 @@ Start with a searchable trouble-code field on a symptom or repair record, and ma
 findable against the document library. That is a field and a search path. Only if that
 proves genuinely useful, consider a fuller diagnostic record with freeze-frame values and
 selected live data — manual entry or paste first. A live scanner adapter is not on this
-roadmap.
+roadmap: owner decision 2026-12-11, a physical OBD-II reader is deferred and manual entry is
+enough. Priority under section 0: **P4**.
 
 **L2 — Expand image assistance carefully. Priority: Medium. Maintenance: slight increase.**
 Ask AI can already include one saved photo. Widen it toward identifying a visible part,
@@ -1010,8 +1250,9 @@ the work is speculation.
 | --- | --- |
 | Local speech-to-text | Mobile repair mode ships, gets used, and typing is measurably the bottleneck |
 | A local or offline answer model | Cloud access, cost, or privacy becomes an actual problem *and* a local model passes the same eval and refusal gates |
-| Multi-vehicle support | A second vehicle actually exists and needs to be in the app |
-| Live diagnostic adapter integration | Manual trouble-code records prove valuable first |
+| Multi-vehicle support | A second vehicle actually exists and needs to be in the app. Until then (owner decision 2026-12-11), avoid single-vehicle shortcuts that are not needed: keep `vehicle_id` foreign keys and keep vehicle lookups in `vehicleService.js` |
+| Live diagnostic adapter (physical OBD-II reader) | Manual trouble-code records prove valuable first. Deferred by owner decision 2026-12-11 |
+| Google Cloud deployment ([`docs/gcp-deployment.md`](gcp-deployment.md), dormant) | A demonstrated requirement the local, loopback-by-default app cannot meet. Deferred by owner decision 2026-12-11 |
 | A vector database | Measured retrieval latency or corpus growth exceeds a written budget |
 | OpenAI Agents SDK or LangGraph | The planner grows many tools, resumable runs, or multiple human approvals |
 | A Documents-page archive interface (**N10**) | Archiving or restoring through `npm run library:archive` becomes a practical burden. The API endpoints it would use already exist |
@@ -1045,11 +1286,13 @@ These block or reshape items above and cannot be answered from the repository.
    "current" odometer is a derived maximum, and storing both would create two writable
    sources of truth for one number. Left here as the record of the decision, not as an open
    question.
-2. **Is a second vehicle ever likely?** If genuinely never, some single-vehicle shortcuts
-   can be simplified rather than merely tolerated.
-3. **Do you want to plug in an OBD-II reader eventually,** or is typing a trouble code
-   fine? This decides whether L1 stays small.
-4. **The reranker: measure it, or delete it now?** Measuring costs an eval run with a key.
+2. ~~**Is a second vehicle ever likely?**~~ **Decided 2026-12-11:** the app stays focused on
+   the owner's 2009 Corolla; multi-vehicle support is deferred, but new work should not add
+   single-vehicle restrictions it does not need (section 0.6, decision 1).
+3. ~~**Do you want to plug in an OBD-II reader eventually?**~~ **Decided 2026-12-11:** a
+   physical reader is deferred; manual trouble-code entry is enough, so L1 stays small.
+4. ~~**The reranker: measure it, or delete it now?**~~ **Decided 2026-12-11:** measure its
+   contribution first (N6-R, paid, after EV-1), then recommend keeping or deleting it.
 5. ~~**Is the daily spend ceiling wanted?**~~ **Answered by owner decision D4 (19 October
    2026):** yes, keep it on. `AI_DAILY_CALL_LIMIT` defaults to 500 provider requests a day
    per server process (`server/src/config.js`), and since PR #155 embedding requests count
@@ -1057,8 +1300,9 @@ These block or reshape items above and cannot be answered from the repository.
    the OpenAI project in OpenAI's own dashboard. `0` still disables the ceiling, and the
    counter keeps counting either way, so Settings → AI can show "AI calls today". Left here
    as the record of the decision, not as an open question.
-6. **Is the intended Google Cloud deployment still intended?** If not,
-   [`docs/gcp-deployment.md`](gcp-deployment.md) should be marked dormant. The V1 roadmap's
+6. ~~**Is the intended Google Cloud deployment still intended?**~~ **Decided 2026-12-11:**
+   deferred until a demonstrated requirement exists, and
+   [`docs/gcp-deployment.md`](gcp-deployment.md) is marked dormant. The V1 roadmap's
    top "next work" item was hardening that path; it is deliberately not carried forward
    here, because local-first and loopback-by-default is now a settled decision rather than
    an interim state.
@@ -1072,6 +1316,11 @@ These block or reshape items above and cannot be answered from the repository.
 9. **When to apply the N5 scope backfill to the live library.** The command is
    `npm run backfill:applicability -- --apply`; stop the app and take a backup first. Nothing
    reads the scope yet, so no feature waits on it, but **N5**'s P3 measurements do.
+   *Checked 2026-12-11 (read-only dry run):* **not applied**; 0 of 20,447 chunks are tagged.
+   Applying it still needs separate authorization. Recommended timing: after N5 P3 merges, at
+   the tagger version it ships (#210 moves to `scope-v2`, which would ignore `scope-v1` rows),
+   and after a backup made since the last library change (N5-BF in section 0.4).
+10. **New decisions recorded 2026-12-11 and 2026-12-25**, and the ones still open, are in sections 0.6 and 0.8.
 
 ## 7. Standing rules this project already earned
 
@@ -1088,6 +1337,11 @@ they survive.
 - **Pin model versions.** A floating alias makes a regression indistinguishable from a
   model update.
 - **Refusal beats a confident wrong answer** for anything with a number in it.
+- **Tighten typecheck strictness as files are touched** (formerly roadmap item M4). Chip away at
+  `strictNullChecks` file by file; never flip full `strict` on wholesale.
+- **A merge is not completion.** Say which of the five levels in section 0.1 a change has
+  reached, and confirm live-library state with a read-only check rather than from a session's
+  notes.
 
 ## 8. Document history
 

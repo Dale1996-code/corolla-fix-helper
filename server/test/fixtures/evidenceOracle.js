@@ -3102,6 +3102,18 @@ export const ASK_ORACLE = [
     note: "Known limit: the second part has no figure of its own, so it is not read as a part.",
   },
   {
+    id: "cc-limit-condition-dropped-second",
+    verifier: "ask",
+    channel: "documentSupported",
+    chunkText: "Front pad minimum thickness 1.0 mm (0.04 in.).",
+    quote: "Front pad minimum thickness 1.0 mm (0.04 in.).",
+    claim: "The front pad minimum thickness is 1.0 mm and the front pad thickness is 0.04 in.",
+    expect: "reject",
+    finding: "N4-CC-condition-once",
+    todo: "N4-CC-condition-once",
+    note: "Known limit: conditions are read over the whole claim, so stating 'minimum' once covers a second statement of the same part that drops it.",
+  },
+  {
     id: "cc-limit-extra-action",
     verifier: "ask",
     channel: "documentSupported",

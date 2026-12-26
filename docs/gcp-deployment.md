@@ -1,5 +1,11 @@
 # Google Cloud Deployment
 
+> **Dormant (owner decision, 2026-12-11).** Google Cloud deployment is deferred until a
+> demonstrated requirement exists that the local, loopback-by-default app cannot meet (see
+> [`roadmap.md`](roadmap.md), sections 0.6 and 4, "Later"). This guide is kept for reference
+> only. It is not maintained alongside the app and may fall behind it. Do not follow it without
+> re-checking every step against the current code.
+
 This is the intended Google Cloud deployment path for the current app. **It has never been run end to end.** Sections 9–13 were rewritten on 2026-11-11: the earlier `docker run` command could not reach the app, and the earlier "external test" opened it on the public internet. The app's own address and Host-name rules behind the new steps were checked on a local machine; the Docker, Google Cloud, and Tailscale steps themselves were not run.
 
 The recommended target is one Google Compute Engine VM running the Docker image from this repo.
