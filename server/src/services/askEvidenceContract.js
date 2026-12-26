@@ -3533,6 +3533,173 @@ export function redactSpecNumbers(text) {
  */
 const MIN_QUOTE_WORDS_WITHOUT_SPEC = 3;
 
+// ---------------------------------------------------------------------------
+// Compound claims (N4-CC)
+// ---------------------------------------------------------------------------
+//
+// The subject check reads ONE part per claim. "Drain plug to 41 N*m and filter
+// cap to 30 ft-lbf" therefore verified against a quote printing only the drain
+// plug's "41 N*m (30 ft.*lbf)": both figures sit in one row, and nothing asked
+// whether the quote names a filter cap. This check reads every part the claim
+// gives a figure to, and asks that of each. It runs last and only ever rejects.
+
+// Words of a claim's label that are not part names. "drain" and "fill" are
+// deliberately absent, though the row check skips them: without them a "drain
+// plug" and a "fill plug" are both just a "plug".
+const CLAIM_FILLER_WORDS = new Set(
+  [
+    ...["a", "an", "the", "it", "its", "which", "that", "each", "both", "same", "another", "other"],
+    ...["is", "are", "was", "be", "been", "being", "has", "have", "should", "must"],
+    ...["and", "or", "but", "then", "while", "when", "also", "not", "than", "respectively"],
+    ...["for", "to", "at", "of", "on", "in", "by", "from", "with", "as", "per", "up", "until"],
+    ...["between", "after", "before", "during", "about", "approximately", "equal", "equivalent"],
+    ...["next", "final", "finally", "first", "second", "third", "pass", "step", "stage"],
+    ...["using", "use", "inflate", "measured", "reading", "more", "less"],
+    ...["tighten", "tightened", "tightening", "torque", "replace", "replacement", "change"],
+    ...["install", "remove", "check", "inspect", "item", "condition", "specified"],
+    ...["specification", "standard", "value", "part", "voltage", "resistance", "speed"],
+    ...["temperature", "current"],
+    ...SPEC_SUBJECT_NOUNS,
+  ].map((word) => normalizeSubjectToken(word))
+);
+
+// Words that describe a value when they stand alone ("no more than 14 V", "a
+// high of 14 V", "in metric units") but tell parts apart inside a name ("high
+// pressure hose"). They never make a part by themselves, and are never dropped.
+const CLAIM_VALUE_WORDS = new Set(
+  ["no", "least", "most", "low", "high", "metric", "imperial", "unit", "units"].map((word) =>
+    normalizeSubjectToken(word)
+  )
+);
+
+const CLAIM_SEGMENT_BREAK = /[.;,:()]|\s(?:and|or|but|while|whereas|then|when|with)\s/i;
+
+// Parts named together before one figure: "Both the filter cap and the drain
+// plug are 41 N*m". They are read from the claim's opening phrase, up to its
+// verb, and split only where another "the" follows, so "the nut and bolt" stays
+// one name. A comma alone is not a list ("For the sedan, the front height"), and
+// an opening condition ("When the fan and the lights are off, ...") names none.
+const OPENING_PHRASE_END =
+  /[.;:(]|\s(?:is|are|was|were|has|have|should|must|needs?|requires?|gets?|takes?)\s/i;
+const JOINED_PARTS_REGEX = /\s(?:and|or)\s+the\s/i;
+const JOINED_PARTS_BREAK = /(?:\s*,)?\s+(?:and|or)\s+(?=the\s)|\s*,\s*(?=the\s)/i;
+const OPENING_CONDITION_REGEX =
+  /^\s*(?:when|while|with|without|if|after|before|during|once|at|using|in|on)\s/i;
+
+// "... and 41 N*m for the filter cap": a part named after the last figure.
+const PART_AFTER_FIGURE_REGEX = /^\)?\s+(?:for|on)\s+the\s+([^.;,:]+)/i;
+
+/** The part a piece of a claim names, as subject tokens, or [] when it names none. */
+function claimedPart(text) {
+  const tokens = labelTokens(text).filter(Boolean);
+  const isFiller = (token) => CLAIM_FILLER_WORDS.has(token);
+  const start = tokens.findIndex((token) => !isFiller(token));
+  const part =
+    start < 0 ? [] : tokens.slice(start, tokens.findLastIndex((token) => !isFiller(token)) + 1);
+
+  // A condition ("when cold"), a value word, or a count alone is not a part.
+  return part.some(
+    (token) =>
+      !isFiller(token) &&
+      !CLAIM_VALUE_WORDS.has(token) &&
+      !ROW_CONDITION_WORDS.has(token) &&
+      !/^\d/.test(token)
+  )
+    ? part
+    : [];
+}
+
+/**
+ * Every part a claim gives a figure to, with the claim row (quoteRows) it
+ * belongs to. Empty when the claim names a single part, however many figures it
+ * states: both units, a range, or two tightening steps are one part's.
+ *
+ * @returns {Array<{ row: number, part: string[] }>}
+ */
+function claimedParts(claimText) {
+  const source = String(claimText || "");
+  const rows = quoteRows(source);
+  const parts = [];
+  const add = (row, text) => {
+    const part = claimedPart(text);
+
+    if (part.length) {
+      parts.push({ row, part });
+    }
+  };
+
+  if (!rows.length) {
+    return parts;
+  }
+
+  const phrase = rows[0].label.split(OPENING_PHRASE_END)[0];
+  const opening = /^\s*for\s/i.test(phrase) ? phrase.split(",")[0] : phrase;
+
+  if (JOINED_PARTS_REGEX.test(opening) && !OPENING_CONDITION_REGEX.test(opening)) {
+    opening.split(JOINED_PARTS_BREAK).forEach((name) => add(0, name.split(",")[0]));
+  }
+
+  if (rows.length < 2) {
+    return parts;
+  }
+
+  const lastRow = rows.length - 1;
+
+  rows.slice(1).forEach((row, index) => {
+    row.label.split(CLAIM_SEGMENT_BREAK).forEach((segment) => add(index + 1, segment));
+  });
+
+  const after = source.slice(rows[lastRow].end).match(PART_AFTER_FIGURE_REGEX);
+
+  if (after) {
+    add(lastRow, after[1].split(CLAIM_SEGMENT_BREAK)[0]);
+  }
+
+  // Once a later figure has a part of its own, the first figure's part needs
+  // checking too: the subject check may have read only the later one.
+  if (parts.some(({ row }) => row > 0)) {
+    add(0, rows[0].label.split(CLAIM_SEGMENT_BREAK).filter((text) => text.trim()).at(-1) || "");
+  }
+
+  return parts;
+}
+
+/**
+ * Compound-claim check: the quote must name EVERY part the claim gives a figure
+ * to, and where it prints several rows, a row naming that part must print that
+ * part's figure.
+ *
+ * Lexical like the checks before it. It does not see a second part with no
+ * figure of its own ("... and replace the gasket", "the same as the filter
+ * cap"); those are a documented limit.
+ *
+ * @returns {{ grounded: boolean, checked: boolean, detail: "" | "part_not_in_quote" | "part_not_in_row", part: string }}
+ */
+export function checkClaimParts(claimText, evidenceText) {
+  const evidence = String(evidenceText || "");
+  const parts = extractSpecNumbers(claimText).length ? claimedParts(claimText) : [];
+  const claimRows = quoteRows(claimText);
+  const rows = quoteRows(evidence);
+
+  for (const { row, part } of parts) {
+    const fail = (detail) => ({ grounded: false, checked: true, detail, part: part.join(" ") });
+
+    if (!textNamesSubject(evidence, part)) {
+      return fail("part_not_in_quote");
+    }
+
+    if (rows.length > 1) {
+      const holding = rowsHoldingFigures(extractSpecNumbers(claimRows[row].values), rows, evidence);
+
+      if (!holding.some((index) => rowNamesSubject(rows, index, part, claimText))) {
+        return fail("part_not_in_row");
+      }
+    }
+  }
+
+  return { grounded: true, checked: parts.length > 0, detail: "", part: "" };
+}
+
 /** Words in a quote: whitespace-separated pieces holding a letter or digit. */
 function quoteWordCount(quote) {
   return String(quote || "")
@@ -3737,6 +3904,27 @@ export function verifyEvidence(validated, chunks) {
       });
       gaps.push(
         `Unverified (the cited table prints that figure in another row or condition): ${gapClaimText(
+          claim.claim,
+          claim.evidenceQuote,
+          mapped.chunk.chunkText
+        )}`
+      );
+      continue;
+    }
+
+    // A claim giving figures to two parts must have both in the quote (N4-CC).
+    const parts = checkClaimParts(claim.claim, claim.evidenceQuote);
+
+    if (!parts.grounded) {
+      rejected.push({
+        ...origin,
+        claim: claim.claim,
+        reason: parts.detail === "part_not_in_row" ? "row_mismatch" : "subject_mismatch",
+        detail: parts.detail,
+        subject: parts.part,
+      });
+      gaps.push(
+        `Unverified (the cited text does not give that figure for every part named): ${gapClaimText(
           claim.claim,
           claim.evidenceQuote,
           mapped.chunk.chunkText
