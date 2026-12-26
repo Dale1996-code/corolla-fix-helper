@@ -730,10 +730,10 @@ socket" rarely names the task's part. *Not changed:* the planner's instructions 
 describe the task match for a `numeric_spec` only.
 
 *PL-2, a symptom is not a repair (owner decision 2026-12-11; rule approved 2026-12-25, amended
-2026-12-26; **done** but for one open question).* A
+2026-12-26; **done**).* A
 brief sentence that only describes a symptom or background is a suggested diagnostic action, not a
-task: it cannot be cited and never counts toward coverage or the skill, tool, and part rows. Its hazard
-keeps the acknowledgment and readiness requirements it had as a task (the amendment), and it is shown
+task: it cannot be cited and never counts toward coverage or the tool and part rows. Its hazard
+and its difficulty count in readiness as they did when it was a task (the amendments), and it is shown
 with its hazard warning on the page, in the plan text, the handoff, and the saved checklist's notes. A
 sentence that asks for work, names a failed part, or is unclear stays a task. A brief that names no
 repair is still searched, but its tasks are labelled suggested diagnostic actions and it always reads
@@ -743,10 +743,10 @@ fully covered, all five briefs go `partial` → `facts_verified` and no readines
 the same output before and after on the synthetic capture (0 changes) and the pilot capture (0 of 23
 verdicts, 0 statuses, 0 readiness levels; its 1 changed draft note is PL-1's). *Cost, accepted:* a
 suggestion is not looked up in the manuals, and a real job worded only as a symptom ("The water pump is
-leaking.") beside a named repair becomes one. *Open question for the owner:* that also drops the job's
-difficulty and its own tools and parts, so for "Change the oil. The water pump is leaking." a beginner
-gains 30 points (40 → 70, `not_ready` → `almost_ready`; 60 → 90 once acknowledged), and up to 20 each
-for tools and parts found missing (`todo` rows `PL2-skill`, `PL2-requirements`). *Left open:* unusual wording is still read as a task.
+leaking.") beside a named repair becomes one. "Change the oil. The water pump is leaking."
+scores as it did before PL-2 at every skill level, acknowledged or not, except that tools and parts the
+pump would have been found missing are no longer looked up (up to 20 points each; `todo` rows
+`PL2-requirements`). *Left open:* unusual wording is still read as a task.
 
 **N10 — Vehicle-specific library cleanup (soft archive).**
 *Problem:* the library holds documents for other plants, other engines, and equipment the car does

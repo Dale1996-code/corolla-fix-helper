@@ -178,13 +178,20 @@ for (const ackSafety of [false, true]) {
   });
 }
 
-// Known to fail: dropping the pump as a task also drops its difficulty and its
-// own tools and parts. Awaiting the owner's decision.
+// Owner decision, 2026-12-26: the suggestion's difficulty still counts too.
 for (const ackSafety of [false, true]) {
-  test(`a beginner's score does not rise because the pump is a suggestion (acknowledged: ${ackSafety})`, { todo: "PL2-skill" }, () => {
-    assertNotRaised(pumpBeforeAndAfter({ skillLevel: "beginner", ackSafety }));
-  });
+  test(`a beginner's score does not rise because the pump is a suggestion (acknowledged: ${ackSafety})`, () => {
+    const { before, after } = pumpBeforeAndAfter({ skillLevel: "beginner", ackSafety });
 
+    assertNotRaised({ before, after });
+    assert.equal(after.score, before.score);
+    assert.ok(after.gaps.some((gap) => /water pump is leaking.*rated intermediate/.test(gap)));
+  });
+}
+
+// Known to fail: a suggestion is not looked up in the manuals, so tools and
+// parts its job would have needed are never found missing.
+for (const ackSafety of [false, true]) {
   test(`the pump's own missing tools and parts do not vanish (acknowledged: ${ackSafety})`, { todo: "PL2-requirements" }, () => {
     const ownRequirements = {
       tools: { status: "unmet", required: ["pulley holder"], missing: ["pulley holder"] },

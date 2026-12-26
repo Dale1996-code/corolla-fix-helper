@@ -419,8 +419,8 @@ function isRequestWithoutOwnSubject(sentence) {
  * `tasks` are what the plan is built on and scored against.
  * `suggestedDiagnostics` are the brief's symptom and context sentences: shown
  * with their hazard warnings, given no task id, so no claim can attach to one
- * and nothing counts one as a repair. A hazard in one still blocks readiness and
- * needs acknowledging, exactly as it would in a task.
+ * and nothing counts one as a repair. Its hazard and difficulty still count
+ * in readiness, exactly as they would in a task.
  *
  * A brief that ONLY describes symptoms has nothing else to plan, so its
  * sentences stay tasks (the manuals are still searched) and each carries
@@ -502,6 +502,7 @@ export function extractRepairTasks({ brief } = {}) {
       suggestedDiagnostics.push({
         title: entry.title,
         system: entry.system,
+        difficulty: entry.difficulty,
         safetyFlags: entry.safetyFlags,
         safetyCritical: entry.safetyCritical,
       });
@@ -752,8 +753,9 @@ function resolveTaskSafety(task) {
  * can supply "confirmed" today, so `ready` is unreachable in the app (PL-1).
  *
  * `suggestedDiagnostics` are not repairs, so they add a line saying they were
- * not planned (PL-2). Their HAZARDS count exactly as a task's do: the safety row,
- * the warning, and the acknowledgment (owner decision, 2026-12-26). Tasks
+ * not planned (PL-2). Their hazards and their difficulty count exactly as a task's
+ * do, in the safety and skill rows (owner decisions, 2026-12-26), so moving a
+ * sentence out of the task list cannot raise either. Tasks
  * that are themselves suggestions (a symptom-only brief) name no repair, so they
  * score nothing and stay `not_ready`; their hazards still need acknowledging.
  *
@@ -799,7 +801,7 @@ export function checkRepairReadiness({
   const safetyCriticalTasks = assessed.filter(({ assessment }) => assessment.safetyCritical);
   const hasSafetyCritical = safetyCriticalTasks.length > 0;
   const safetyAcknowledged = ackSafety === true;
-  const overSkillTasks = tasks.filter(
+  const overSkillTasks = [...tasks, ...suggestedDiagnostics].filter(
     (task) => (DIFFICULTY_RANK[task.difficulty] || 1) > skillRank
   );
 

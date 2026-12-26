@@ -905,7 +905,7 @@ A run that cannot produce a verified plan emits an `error` frame with a `code` (
 
 `Invoke-RestMethod` waits for the stream to finish and returns the concatenated `data:` frames as text — to watch frames arrive live, run the equivalent `curl.exe -N` from a POSIX shell (Bash/WSL). Full protocol, tool list, and readiness rubric: [repair-planner.md](repair-planner.md).
 
-`artifacts.suggestedDiagnostics` lists the brief's symptom and background sentences that were not planned as repairs (roadmap PL-2), each `{ title, system, safetyFlags, safetyCritical }` with no id; it is empty when there are none. They never affect `evidenceStatus`. A hazard in one counts in `readiness` as a task's does, so it needs acknowledging and the plan gets a `planRunId`. When the brief names no repair at all, its symptom sentences are `tasks` instead, each with `suggestedDiagnostic: true`, and readiness is always `not_ready` with a score of 0.
+`artifacts.suggestedDiagnostics` lists the brief's symptom and background sentences that were not planned as repairs (roadmap PL-2), each `{ title, system, difficulty, safetyFlags, safetyCritical }` with no id; it is empty when there are none. They never affect `evidenceStatus`. Its hazard and difficulty count in `readiness` as a task's do, so a hazard needs acknowledging and the plan gets a `planRunId`. When the brief names no repair at all, its symptom sentences are `tasks` instead, each with `suggestedDiagnostic: true`, and readiness is always `not_ready` with a score of 0.
 
 When the finished plan contains safety-critical work, `artifacts` also carries a `planRunId` for the acknowledgment route below. A plan with no safety-critical work has no `planRunId` — there is nothing to acknowledge.
 
