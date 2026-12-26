@@ -771,7 +771,7 @@ only with `applies`, `excludedEngine` only with `not_stated`, and each is `null`
 **The cautious reading** (owner's rule, 2026-12-26). The tagger's verdict is then tightened by a
 second reading of the same labels, which can refuse or downgrade but never accept. Another
 engine's title holds until the next title or article; an unnumbered heading ("LUBRICATION SYSTEM
-(for 2AZ-FE)", "2AZ-FE ENGINE 1. …"), through its numbered steps; any other label or mention, until a numbered step, a
+(for 2AZ-FE)", "2AZ-FE ENGINE 1. …", or any name straight before step 1), through its numbered steps; any other label or mention, until a numbered step, a
 title, or a printed heading closing in "(for 2ZR-FE)". **Text after a figure or
 instruction fails closed:** another engine named in the same step, by the end of the next sentence
 and before any label for the owner's, refuses it, whatever title or row it is under and whatever
@@ -779,7 +779,8 @@ words stand between ("40 N·m Maximum (for 2AZ-FE)", "40 N·m. Only for 2AZ-FE",
 a footnote "*1: Only for 2AZ-FE" on a figure marked *1). The only exceptions are names that clearly
 open the next item: a new numbered or lettered step, a label with a colon, a row label after a full
 sentence or in a run of rows that each open with their label, and a title in angle brackets followed
-by a heading. The
+by a heading, or, after a full sentence under another such title, by any capitalized word. An owner's
+engine named in passing ("with the 2ZR-FE tool") is not a label. The
 owner's engine counts only when named by a title that reads as one, such a heading, or a row label
 after a sentence, cell, or figure — and a row label, or any other "(for 2ZR-FE)", speaks only for
 its own sentence. A shortened code ("2AZ:") or an "Others:" row counts against a

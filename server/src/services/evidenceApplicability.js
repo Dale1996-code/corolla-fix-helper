@@ -314,7 +314,7 @@ const UNIT =
 // or without its unit. Not nothing: a label at the very start of a chunk may
 // have lost an "Except" to the cut.
 const ROW_LABEL_BEFORE = new RegExp(`(?:[.;|)>]|\\d\\s*${UNIT}?)\\s*$`);
-const ROW_LABEL_AFTER = /^\s*(?:(?:[Ee]ngines?|ENGINES?|[Mm]odels?|MODELS?)\s*)?(?::|\d|(?!Only\b)[A-Z][a-z])/;
+const ROW_LABEL_AFTER = /^\s*(?:(?:[Ee]ngines?|ENGINES?|[Mm]odels?|MODELS?)\s*)?(?::|\d|(?!(?:Only|Engines?|Models?|Vehicles?|Cars?)\b)[A-Z][a-z])/;
 // "For 2ZR-FE:" and "- 2ZR-FE:" open a row too, but only with the colon.
 const LED_LABEL_BEFORE = new RegExp(`(?:[.;|)>]|\\d\\s*${UNIT}?)\\s*(?:For|[-\\u2022])\\s*$`);
 const LABEL_COLON = /^\s*(?:engines?|models?)?\s*\)?\s*:/i;
@@ -334,13 +334,17 @@ const DIAGRAM_TITLE_AFTER = /^[^>]*>\s*(?:$|[A-Z0-9(<])/;
 // owner's label speaks for as little as possible; a label after a figure is
 // looked for past the period of an abbreviated unit ("0.08 in. (for 2AZ-FE)").
 const SENTENCE_END = /[.;](?=\s+[A-Z0-9(<*])/;
-const LONG_SENTENCE_END = /\.(?=\s+[A-Z0-9(<*])|;(?=\s+[A-Z(<])/g;
+const LONG_SENTENCE_END = /[()]|\.(?=\s+[A-Z0-9(<*])|;(?=\s+[A-Z(<])/g;
 const ABBREVIATION_BEFORE = /\b(?:in|ft|lbs?|lbf|qts?|gal|oz|pt|imp|U\.S|no|approx|max|min)$/i;
 // "2AZ-FE ENGINE 1. CLEAN" and "2AZ-FE IGNITION SYSTEM 1. REMOVE" head every step under them.
+// So does any name straight before step 1, however its heading is written.
+const HEADS_FIRST_STEP = /^\s*(?:engines?|models?)?\s*[):]*\s*1\.\s/i;
 const OTHER_HEADING_AFTER = /^\s+[A-Z][A-Z\s/-]*\s\d{1,3}\.\s/;
 // A lettered step: "(b) Remove". One in capitals, "(A)", is a unit or a callout.
 const LETTERED_STEP = /\(\s*(?:[a-z]|\d{1,2})\s*\)\s+(?=[A-Z0-9]|for\b)/g;
-const FOOTNOTE_MARK = /\*\s?\d{1,2}\b(?!\s*:)/g;
+const FOOTNOTE_MARK = /(?:\*\s?(\d{1,2})|(?<![A-Za-z])\*\s?([a-z]))\b(?!\s*:)/g;
+// "as the 2ZR-FE" compares with the owner's engine; it labels nothing.
+const COMPARISON_BEFORE = /\b(?:as|than|like|unlike)\s+(?:(?:on|for|with|in)\s+)?(?:the\s+)?$/i;
 const LABEL_WORDS_BEFORE_FIGURE = /^\s*(?:engines?|models?)?\s*[):]*\s*$/i;
 
 // The manuals sometimes shorten a code to its family ("2AZ:"), which the tagger
@@ -402,10 +406,14 @@ function sentenceEnd(text, from) {
 
 /** The same by the longer reading: not at an abbreviation, nor inside parentheses. */
 function longSentenceEnd(text, from) {
-  for (const { index } of text.slice(from).matchAll(LONG_SENTENCE_END)) {
-    const before = text.slice(from, from + index);
-    if (!ABBREVIATION_BEFORE.test(before.slice(-8)) && openParenthesis(before) < 0) {
-      return from + index;
+  const ends = new RegExp(LONG_SENTENCE_END);
+  let inside = false;
+  ends.lastIndex = from;
+  for (let match = ends.exec(text); match; match = ends.exec(text)) {
+    if (match[0] === "(" || match[0] === ")") {
+      inside = match[0] === "(";
+    } else if (!inside && !ABBREVIATION_BEFORE.test(text.slice(Math.max(from, match.index - 8), match.index))) {
+      return match.index;
     }
   }
   return text.length;
@@ -461,7 +469,7 @@ function ownerLabelReach(page, marker) {
   if (marker.kind === "diagram_title") {
     return DIAGRAM_TITLE_BEFORE.test(before) && DIAGRAM_TITLE_AFTER.test(after) ? "title" : null;
   }
-  if (marker.kind === "inline_for" && HEADING_BEFORE.test(before)) {
+  if (marker.kind === "inline_for" && (HEADING_BEFORE.test(before) || (/\b[A-Z]{4,}\s*\(\s*for\s*$/.test(before) && HEADS_FIRST_STEP.test(after)))) {
     return "block";
   }
   if (!colon && labelsFollowFigures(page, marker.start)) {
@@ -532,6 +540,7 @@ function labelledEngineAt(page, offset) {
       title = isTitle(marker.kind) ? "other" : title;
       const heads =
         (OTHER_HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before)) ||
+        HEADS_FIRST_STEP.test(text.slice(marker.end, marker.end + 80)) ||
         OTHER_HEADING_AFTER.test(text.slice(marker.end, marker.end + 80));
       section = heads ? "other" : section;
     } else if (marker.value === ownerEngine) {
@@ -572,7 +581,8 @@ function opensNextItem({ text, markers }, marker, from) {
 
   if (marker.kind === "diagram_title") {
     // "... <2AZ-FE> NOTICE": a title where the page has used one before, or after a full sentence.
-    return /^[^>]*>\s*(?:[A-Z]{2,}|\d)/.test(after) && (previous?.kind === "diagram_title" || opensSentence);
+    const title = previous?.kind === "diagram_title";
+    return (/^[^>]*>\s*(?:[A-Z]{2,}|\d)/.test(after) && (title || opensSentence)) || (title && opensSentence && /^[^>]*>\s*[A-Z]/.test(after));
   }
   if (openParenthesis(between) >= 0) {
     // "(for 2ZR-FE) 25 N*m (for 2AZ-FE) 30 N*m": each label stands directly before its figure.
@@ -610,21 +620,36 @@ function opensNextItem({ text, markers }, marker, from) {
 function ruledOutAfter(page, from) {
   const { text, ownerEngine, markers, resets } = page;
   const against = (marker) => isAgainstOwner(marker.value, isNegated(text, marker), ownerEngine);
+  // The owner's engine named only in passing ("with the 2ZR-FE tool", "(same as 2ZR-FE)") labels nothing.
+  const labelsOwner = (marker) => {
+    const before = text.slice(Math.max(0, marker.start - 60), marker.start);
+    return (
+      marker.kind !== "link" &&
+      !COMPARISON_BEFORE.test(before) &&
+      (openParenthesis(before) >= 0 || /\bfor\s+$/i.test(before) || standsAsRowLabel(text, marker))
+    );
+  };
+  const footnote = (at) => /^\s*\*/.test(text.slice(at, at + 4));
   const steps = [...text.slice(from + 1).matchAll(LETTERED_STEP)].map((match) => from + 1 + match.index);
   const sentence = longSentenceEnd(text, from);
   const end = Math.min(
     longSentenceEnd(text, Math.min(sentence + 1, text.length)) + 1,
     ...steps,
-    ...resets.filter((reset) => reset.at > from).map((reset) => reset.at)
+    ...resets.filter((reset) => reset.at > from && !footnote(reset.at)).map((reset) => reset.at)
   );
-  const next = markers.find((marker) => marker.start > from && marker.start < end);
+  const next = markers.find(
+    (marker) =>
+      marker.start > from &&
+      marker.start < end &&
+      (against(marker) || labelsOwner(marker))
+  );
 
   if (next && against(next) && !opensNextItem(page, next, from)) {
     return true;
   }
 
-  return [...text.slice(sentenceStart(text, from), sentence).matchAll(FOOTNOTE_MARK)].some(([mark]) => {
-    const note = text.search(new RegExp(`\\*\\s?${mark.replace(/\D/g, "")}\\s*:`));
+  return [...text.slice(sentenceStart(text, from), sentence).matchAll(FOOTNOTE_MARK)].some(([, number, letter]) => {
+    const note = text.search(new RegExp(`\\*\\s?${number || letter}\\s*:`));
     return note >= 0 && markers.some((marker) => marker.start > note && marker.start <= longSentenceEnd(text, note) && against(marker));
   });
 }

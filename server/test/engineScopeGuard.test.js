@@ -352,3 +352,29 @@ test("a heading that opens with another engine covers the steps under it", () =>
 test("an unnumbered heading covers its steps with or without 'for'", () => {
   refused(judge("IGNITION SYSTEM (2AZ-FE) 1. REMOVE COIL Lift it out. 2. INSTALL PLUG Oil drain plug 40 N*m."));
 });
+
+test("fifth review: a footnote, a label sentence, and a one-word heading name the 2AZ-FE's text too", () => {
+  for (const head of ["Torque.", "<2ZR-FE>", "Vehicle > Engine > Oil > Installation (2ZR-FE) 1. INSTALL OIL PAN"]) {
+    for (const item of [FIGURE, STEP]) {
+      for (const tail of [
+        "* * for vehicles with 2AZ-FE.", " * for models with 2AZ-FE", "* * only for 2AZ-FE.", " *a Oil filter 25 N*m. Wipe. Wait. *a: for 2AZ-FE",
+        ". For 2AZ-FE Models.", ". For 2AZ-FE Engine", ". 2AZ-FE Engine only.", ". 2AZ-FE Vehicles.",
+        " (same as 2ZR-FE) (for 2AZ-FE)", " with the 2ZR-FE tool (for 2AZ-FE).", " [See 2ZR-FE] (for 2AZ-FE).",
+      ]) {
+        const chunk = `${head} ${item.quote}${tail}`;
+        refused(judge(chunk, item), chunk);
+      }
+    }
+  }
+  for (const heading of ["INSTALLATION (for 2AZ-FE)", "REMOVAL (2AZ-FE)", "Installation (for 2AZ-FE)", "Oil Pan (for 2AZ-FE Engine)", "OIL PAN - 2AZ-FE", "For 2AZ-FE:", "2AZ-FE"]) {
+    for (const head of ["", "<2ZR-FE> "]) {
+      const chunk = `${head}${heading} 1. REMOVE OIL PAN Drain it. 2. INSTALL DRAIN PLUG Oil drain plug 40 N*m.`;
+      refused(judge(chunk), chunk);
+    }
+  }
+});
+
+test("fifth review: the owner's text before a new title, or under its own one-word heading, is kept", () => {
+  assert.equal(judge(`<2ZR-FE> ${FIGURE.quote}. <2AZ-FE> Oil filter 25 N*m`), "applies");
+  assert.equal(judge(`REMOVAL (for 2AZ-FE) 1. REMOVE OIL PAN Drain it. INSTALLATION (for 2ZR-FE) 1. INSTALL DRAIN PLUG ${FIGURE.quote}.`), "not_stated");
+});

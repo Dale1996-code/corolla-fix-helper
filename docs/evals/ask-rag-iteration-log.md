@@ -5829,6 +5829,9 @@ qualifier between the figure and its label ("BTDC") hid the label, and a fourth 
 capital did ("Maximum (for 2AZ-FE)", "For 2AZ-FE"), in 4,267 of 11,708 of its 2AZ-FE figures and steps
 labelled afterwards. Listing what may stand between was not converging, so the default is now the other
 way round: another engine named after the text refuses it unless the name clearly opens the next item.
-On the same generator and seed, 0 of the 2AZ-FE's are accepted, and 0 claims main refused. The price is
+On the same generator and seed, 0 of the 2AZ-FE's are accepted, and 0 claims main refused. A
+fifth check of that found three more: a "* for vehicles with 2AZ-FE" footnote, a label sentence ("For
+2AZ-FE Models."), and a one-word heading over numbered steps ("INSTALLATION (for 2AZ-FE) 1. …"). With
+those fixed, its generator and the fourth's both accept 0 (they cover only the layouts they generate). The price is
 more refused owner's figures; how many on real pages is not known from invented text. All reviewers
 were Claude agents that had not written the code. Real-library cost: see the entry added when the offline comparison is run.
