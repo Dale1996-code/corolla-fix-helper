@@ -5820,4 +5820,8 @@ None of the four accepted another engine's text; each is an owner label read as 
 naming no other engine. An independent review of the result then found three layouts the rule missed, all reading `applies` for
 2AZ-FE text: labels printed after their figures in a run of rows, a "(for 2AZ-FE)" on a figure under a
 2ZR-FE title, and a passing "(2ZR-FE)" near a breadcrumb read as an article title. Each is now a
-failing-first test ("review B1" to "B3"); the counts above are after that fix. Real-library cost: see the entry added when the offline comparison is run.
+failing-first test ("review B1" to "B3"). A second reviewer then found the same leaks when an owner's
+title or row opened the sentence, so the rule became: a "(for X)" straight after a figure or
+instruction is its own label, whatever it is under. That reviewer's fuzz of 42,000 invented tables with
+labels after the figures: about half the 2AZ-FE figures read `applies` under three of seven heads
+before, 0 accepted after, and 0 claims refused on main accepted. The counts above are after both fixes. Real-library cost: see the entry added when the offline comparison is run.

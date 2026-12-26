@@ -238,3 +238,41 @@ test("review: a 'For 2ZR-FE:' or bulleted row beside a 2AZ-FE one is the owner's
     assert.equal(judge(chunk), "applies", chunk);
   }
 });
+
+test("a label straight after a figure outranks the title, heading, or row the figure is under", () => {
+  for (const chunk of [
+    "<2ZR-FE> Oil drain plug 40 N*m (for 2AZ-FE) Oil filter 25 N*m",
+    "<2ZR-FE> Oil drain plug 40 N*m (2AZ-FE) Oil filter 25 N*m",
+    "<2ZR-FE> Oil drain plug 40 N*m 2AZ-FE Oil filter 25 N*m",
+    "Vehicle > Engine > Oil > Installation (2ZR-FE) INSTALL OIL DRAIN PLUG Torque: Oil drain plug 40 N*m (for 2AZ-FE) Oil filter 25 N*m",
+    "1. INSTALL OIL PAN (for 2ZR-FE) Torque: Oil drain plug 37 N*m (for 2ZR-FE) Oil drain plug 40 N*m (for 2AZ-FE) Oil filter 25 N*m",
+    "Torque. 2ZR-FE: Oil drain plug 37 N*m Oil drain plug 40 N*m (for 2AZ-FE) Oil filter 25 N*m",
+    "<2ZR-FE> Torque. Oil drain plug 40 N*m 408 kgf*cm 30 ft.*lbf (for 2AZ-FE).",
+    "<2ZR-FE> Torque. Oil drain plug 40 N*m; 30 ft.*lbf (for 2AZ-FE).",
+    "<2ZR-FE> Torque. Oil drain plug 40 N*m *1 *1: for 2AZ-FE.",
+    "2ZR-FE: Oil drain plug 37 N*m Others: Oil drain plug 40 N*m",
+    "Vehicle > Engine > Oil 2AZ-FE engine: Use the same tool (2ZR-FE) NOTICE: Take care. Oil drain plug 40 N*m.",
+    "Torque. 2AZ-FE engine: See drawing <2ZR-FE> first. Oil drain plug 40 N*m.",
+  ]) {
+    refused(judge(chunk), chunk);
+  }
+
+  const capacity = { quote: "Engine oil capacity 4.4 liters", claim: "The engine oil capacity is 4.4 liters." };
+  for (const head of ["Capacity.", "<2ZR-FE>"]) {
+    refused(judge(`${head} Engine oil capacity 4.4 liters (4.7 US qts, 3.9 Imp. qts) (for 2AZ-FE).`, capacity), head);
+  }
+  refused(
+    judge("<2ZR-FE> Checks. Ring gap 0.2 mm to 0.3 mm (for 2AZ-FE).", { quote: "Ring gap 0.2 mm to 0.3 mm", claim: "The ring gap is 0.2 mm to 0.3 mm." })
+  );
+});
+
+test("a label straight after an instruction names its engine, whatever follows the label", () => {
+  for (const chunk of [
+    `(a) ${STEP.quote} (for 2AZ-FE) (b) Wipe.`,
+    `<2ZR-FE> (a) ${STEP.quote} (for 2AZ-FE) (b) Wipe.`,
+    `<2ZR-FE> Assembly. ${STEP.quote} (for 2AZ-FE) HINT: Wipe.`,
+    `<2ZR-FE> 1. ${STEP.quote} (for 2AZ-FE) 2. REMOVE CAP`,
+  ]) {
+    refused(judge(chunk, STEP), chunk);
+  }
+});

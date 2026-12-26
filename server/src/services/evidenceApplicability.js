@@ -327,16 +327,22 @@ const NUMBERED_HEADING_BEFORE = /\b\d{1,3}\.\s+[A-Z][A-Z\s/-]*\(\s*for\s*$/;
 // the code. "Use the same tool (2ZR-FE)." after a breadcrumb is neither.
 const ARTICLE_TITLE_AFTER = /^\s*\)\s*(?:$|\d{1,3}\.\s|[A-Z]{3,}|Locations:|Vehicle\s*>)/;
 const DIAGRAM_TITLE_BEFORE = /<\s*(?:for\s+)?$/i;
+const DIAGRAM_TITLE_AFTER = /^[^>]*>\s*(?:$|[A-Z0-9(<])/;
 // Two readings of where a sentence ends, each the safe one for its use. An
 // owner's label speaks for as little as possible; a label after a figure is
 // looked for past the period of an abbreviated unit ("0.08 in. (for 2AZ-FE)").
 const SENTENCE_END = /[.;](?=\s+[A-Z0-9(<*])/;
-const LONG_SENTENCE_END = /(?<!\b(?:in|ft|lbs?|lbf|qts?|gal|oz|pt|No|approx|max|min))[.;](?=\s+[A-Z0-9(<*])/i;
+const LONG_SENTENCE_END =
+  /(?<!\b(?:[Ii]n|[Ff]t|[Ll]bs?|lbf|[Qq]ts?|gal|oz|pt|Imp|No|[Aa]pprox|[Mm]ax|[Mm]in))\.(?=\s+[A-Z0-9(<*])|;(?=\s+[A-Z(<])/;
 // A label after text is closed when only lower-case words follow it up to a mark.
 const CLOSED_LABEL_AFTER = /^[^.;,:A-Z\d]{0,40}(?:[.;,]|$)/;
-const WRAPPED_LABEL_BEFORE = /(?:\(|\b(?:for|on|with))\s*(?:the\s+)?$/i;
-const ALTERNATE_FIGURE = new RegExp(`\\([^()]*\\d[^()]*\\)|\\{[^{}]*\\}|\\[[^[\\]]*\\]|[,/]\\s*\\d[\\d.,]*\\s*${UNIT}`, "g");
-const LEADING_FIGURE = new RegExp(`^[-+]?[\\d.,/]+(?:\\s*(?:to|-|\\u2013|\\u00b1|\\+/-)\\s*[\\d.,/]+)?\\s*${UNIT}?`);
+const WRAPPED_LABEL_BEFORE = /(?:[([]|\b(?:for|on|with))\s*(?:the\s+)?$/i;
+// Between a figure and a label naming its engine: its unit, conversions, and
+// plain words, but no new row, part, or heading, which start with a capital.
+const UNIT_CAPITALS = /\b(?:N|Nm|V|L|C|F|US|U\.S|Imp|MPa|Pa|A|W)\b|kPa/g;
+const NEW_ITEM = /[A-Z]/;
+const LABEL_WORDS_BEFORE_FIGURE = /^\s*(?:engines?|models?)?\s*[):]*\s*$/i;
+
 // The manuals sometimes shorten a code to its family ("2AZ:"), which the tagger
 // does not read. Only ever used AGAINST a claim, never to confirm one.
 const SHORT_CODES = [...new Set(KNOWN_ENGINE_CODES.map((code) => code.split("-")[0]))];
@@ -344,6 +350,8 @@ const SHORT_CODE_TEXT = new RegExp(`\\b(${SHORT_CODES.join("|")})\\b(?!\\s?-?\\s
 
 // An engine code is not, by itself, text a claim could come from.
 const ENGINE_CODE_TEXT = /\b[1-9][A-Z]{2}\s?-?\s?[A-Z]{2,3}\b/g;
+
+const OTHERS_ROW = /\bOthers?(?=\s*:)/g;
 
 const isTitle = (kind) => kind === "article_title" || kind === "diagram_title";
 const shortCodesIn = (text) =>
@@ -355,15 +363,29 @@ const shortCodesIn = (text) =>
     end: match.index + match[0].length,
   }));
 
-/** Every engine named in the text for the cautious reading, in order; links name none. */
+/**
+ * Every engine named in the text for the cautious reading, in order; links name
+ * none. An "Others:" row beside an engine's row is every engine but that one,
+ * which this reading does not work out, so it counts as another engine's.
+ */
 function engineMarkersIn(text, ownerEngine) {
   const own = String(ownerEngine).split("-")[0];
   const tagged = findScopeMarkers(text).filter((marker) => marker.axis === "engine");
   const short = shortCodesIn(text).filter(
     (code) => code.value !== own && !tagged.some((marker) => code.start < marker.end && marker.start < code.end)
   );
+  const named = [...tagged.filter((marker) => marker.kind !== "link"), ...short];
+  const others = named.length
+    ? [...text.matchAll(OTHERS_ROW)].map((match) => ({
+        kind: "others_row",
+        value: "others",
+        exclude: false,
+        start: match.index,
+        end: match.index + match[0].length,
+      }))
+    : [];
 
-  return [...tagged.filter((marker) => marker.kind !== "link"), ...short].sort((left, right) => left.start - right.start);
+  return [...named, ...others].sort((left, right) => left.start - right.start);
 }
 
 const isNegated = (text, marker) =>
@@ -386,13 +408,18 @@ function sentenceStart(text, at) {
   return start;
 }
 
+const isHeading = (text, marker) =>
+  isTitle(marker.kind) || HEADING_BEFORE.test(text.slice(Math.max(0, marker.start - 60), marker.start));
+
 /**
  * Whether the sentence at an offset prints its labels AFTER its figures ("37
  * N*m 2ZR-FE Oil drain plug 40 N*m 2AZ-FE"): a figure comes before its first
- * label. A label with a colon opens what follows it, whatever stands before.
+ * label. A title or heading is not one of its labels, and a label with a colon
+ * opens what follows it, whatever stands before.
  */
-function labelsFollowFigures(text, at, markers) {
-  const start = sentenceStart(text, at);
+function labelsFollowFigures({ text, markers }, at) {
+  const headings = markers.filter((marker) => marker.end <= at && isHeading(text, marker));
+  const start = Math.max(sentenceStart(text, at), headings.length ? headings[headings.length - 1].end : 0);
   const first = markers.find((marker) => marker.start >= start);
 
   return Boolean(first) && !LABEL_COLON.test(text.slice(first.end, first.end + 24)) && /\d/.test(text.slice(start, first.start));
@@ -404,7 +431,8 @@ function labelsFollowFigures(text, at, markers) {
  *
  * @returns {"title" | "block" | "sentence" | null}
  */
-function ownerLabelReach(text, marker, markers) {
+function ownerLabelReach(page, marker) {
+  const { text } = page;
   const before = text.slice(Math.max(0, marker.start - 60), marker.start);
   const after = text.slice(marker.end, marker.end + 24);
   const colon = LABEL_COLON.test(after);
@@ -413,12 +441,12 @@ function ownerLabelReach(text, marker, markers) {
     return ARTICLE_TITLE_AFTER.test(after) ? "title" : null;
   }
   if (marker.kind === "diagram_title") {
-    return DIAGRAM_TITLE_BEFORE.test(before) ? "title" : null;
+    return DIAGRAM_TITLE_BEFORE.test(before) && DIAGRAM_TITLE_AFTER.test(after) ? "title" : null;
   }
   if (marker.kind === "inline_for" && HEADING_BEFORE.test(before)) {
     return "block";
   }
-  if (!colon && labelsFollowFigures(text, marker.start, markers)) {
+  if (!colon && labelsFollowFigures(page, marker.start)) {
     return null;
   }
   if (marker.kind === "inline_for") {
@@ -441,7 +469,8 @@ function ownerLabelReach(text, marker, markers) {
  *
  * @returns {"other" | "owner" | null}
  */
-function labelledEngineAt(text, offset, entryScope, ownerEngine, markers) {
+function labelledEngineAt(page, offset) {
+  const { text, entryScope, ownerEngine, markers, resets } = page;
   /** @type {"other" | "owner" | null} */
   let title = null;
   /** @type {"other" | null} */
@@ -463,7 +492,7 @@ function labelledEngineAt(text, offset, entryScope, ownerEngine, markers) {
   }
 
   const events = [
-    ...findScopeResets(text).map((reset) => ({ ...reset, marker: null })),
+    ...resets.map((reset) => ({ ...reset, marker: null })),
     ...markers.map((marker) => ({ at: marker.start, article: false, marker })),
   ].sort((left, right) => left.at - right.at);
 
@@ -482,8 +511,9 @@ function labelledEngineAt(text, offset, entryScope, ownerEngine, markers) {
       title = isTitle(marker.kind) ? "other" : title;
       section = HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before) ? "other" : section;
     } else if (marker.value === ownerEngine) {
-      const reach = ownerLabelReach(text, marker, markers);
-      if (reach === "title") {
+      const reach = ownerLabelReach(page, marker);
+      // A breadcrumb's title comes before any row in its article.
+      if (reach === "title" && !(marker.kind === "article_title" && block === "other")) {
         title = "owner";
         section = null;
         block = null;
@@ -502,36 +532,46 @@ function labelledEngineAt(text, offset, entryScope, ownerEngine, markers) {
   return offset <= sentence ? "owner" : block || section || title;
 }
 
+/** Whether the text between a figure or instruction and a label starts no new item. */
+const staysWithLabel = (between) => !NEW_ITEM.test(between.replace(UNIT_CAPITALS, " "));
+
 /**
  * Whether a label printed after the figure at `offset` names that figure's
- * engine and rules the owner's out: "40 N*m (30 ft.*lbf) (for 2AZ-FE)". The
- * label is the figure's when nothing but the figure's own conversions stands
- * between them and it is closed there, or the sentence prints its labels after
- * its figures, or it is a "(for X)" with no later figure to belong to.
+ * engine and rules the owner's out: "40 N*m (30 ft.*lbf) (for 2AZ-FE)". A
+ * "(for X)" there is the figure's own, whatever title, heading, or row the
+ * figure is under -- unless an owner's label stands directly before the figure
+ * ("(for 2ZR-FE) 25 N*m (for 2AZ-FE) 25 N*m"). A bare code may open the next
+ * row instead, so it counts only where it is closed there or the sentence
+ * prints its labels after its figures.
  */
-function ruledOutAfterFigure(text, offset, ownerEngine, markers) {
-  const end = sentenceEnd(text, offset, LONG_SENTENCE_END);
+function ruledOutAfterFigure(page, offset) {
+  const { text, ownerEngine, markers } = page;
   const next = markers.find((marker) => marker.start > offset);
 
-  if (!next || next.start > end || !isAgainstOwner(next.value, isNegated(text, next), ownerEngine)) {
+  if (
+    !next ||
+    next.start > sentenceEnd(text, offset, LONG_SENTENCE_END) ||
+    !isAgainstOwner(next.value, isNegated(text, next), ownerEngine) ||
+    LABEL_COLON.test(text.slice(next.end, next.end + 24)) ||
+    !staysWithLabel(text.slice(offset, next.start))
+  ) {
     return false;
   }
 
-  const after = text.slice(next.end, end);
-  const between = text.slice(offset, next.start).replace(LEADING_FIGURE, "").replace(ALTERNATE_FIGURE, " ");
-  if (LABEL_COLON.test(after) || /\d|\b[A-Z][A-Za-z]/.test(between)) {
+  const previous = markers.filter((marker) => marker.end <= offset).pop();
+  if (previous && !isAgainstOwner(previous.value, isNegated(text, previous), ownerEngine) && LABEL_WORDS_BEFORE_FIGURE.test(text.slice(previous.end, offset))) {
     return false;
   }
 
   return (
+    WRAPPED_LABEL_BEFORE.test(text.slice(offset, next.start)) ||
     CLOSED_LABEL_AFTER.test(text.slice(next.end, next.end + 60)) ||
-    labelsFollowFigures(text, offset, markers) ||
-    (WRAPPED_LABEL_BEFORE.test(between) && !/\d/.test(after.replace(ENGINE_CODE_TEXT, " ")))
+    labelsFollowFigures(page, offset)
   );
 }
 
-/** Whether a "(for X)" closing a sentence the quote is in rules the owner's engine out. */
-function ruledOutAfterStatement(text, span, ownerEngine, markers) {
+/** Whether a "(for X)" printed after an instruction the quote holds rules the owner's engine out. */
+function ruledOutAfterStatement({ text, ownerEngine, markers }, span) {
   const end = sentenceEnd(text, span.end - 1, LONG_SENTENCE_END);
 
   return markers.some((marker) => {
@@ -543,25 +583,27 @@ function ruledOutAfterStatement(text, span, ownerEngine, markers) {
     return (
       WRAPPED_LABEL_BEFORE.test(before) &&
       hasContent(before) &&
-      !/\d|\b[A-Z][A-Za-z]/.test(text.slice(Math.max(from, span.end), marker.start)) &&
-      CLOSED_LABEL_AFTER.test(text.slice(marker.end, marker.end + 60))
+      !HEADING_BEFORE.test(text.slice(Math.max(0, marker.start - 60), marker.start)) &&
+      !LABEL_COLON.test(text.slice(marker.end, marker.end + 24)) &&
+      staysWithLabel(text.slice(Math.max(from, span.end), marker.start))
     );
   });
 }
 
 /** Whose text a quoted statement is in: every part of it that says something must agree. */
-function labelledEngineOver(text, span, entryScope, ownerEngine, markers) {
-  if (ruledOutAfterStatement(text, span, ownerEngine, markers)) {
+function labelledEngineOver(page, span) {
+  const { text, markers, resets } = page;
+  if (ruledOutAfterStatement(page, span)) {
     return "other";
   }
 
-  const boundaries = [...markers.map((marker) => marker.end), ...findScopeResets(text).map((reset) => reset.at)].filter(
+  const boundaries = [...markers.map((marker) => marker.end), ...resets.map((reset) => reset.at)].filter(
     (at) => at > span.start && at < span.end
   );
   const starts = [span.start, ...boundaries.sort((left, right) => left - right)];
   const read = starts
     .filter((start, index) => hasContent(text.slice(start, starts[index + 1] ?? span.end).replace(ENGINE_CODE_TEXT, " ")))
-    .map((start) => labelledEngineAt(text, start, entryScope, ownerEngine, markers));
+    .map((start) => labelledEngineAt(page, start));
 
   if (read.includes("other")) {
     return "other";
@@ -625,22 +667,24 @@ export function judgeClaimApplicability({ claimText, chunkText, entryScope, isSp
   const text = String(chunkText || "");
   const segments = scopeSegmentsForChunk(text, entryScope);
   const named = claimEngines(claimText, profile.engineCode);
-  const owner = profile.engineCode;
-  const markers = owner ? engineMarkersIn(text, owner) : [];
   // With no saved engine nothing can apply, and judgePlacement already refuses
   // a figure scoped to any engine, so there is nothing to tighten.
+  const ownerEngine = profile.engineCode;
+  const page = ownerEngine
+    ? { text, entryScope, ownerEngine, markers: engineMarkersIn(text, ownerEngine), resets: findScopeResets(text) }
+    : null;
   const placements = isSpecification
     ? positions.map((offset) =>
         tighten(
           judgePlacement(scopeAt(segments, offset).engine, profile, named, true),
-          !owner ? null : ruledOutAfterFigure(text, offset, owner, markers) ? "other" : labelledEngineAt(text, offset, entryScope, owner, markers),
+          !page ? null : ruledOutAfterFigure(page, offset) ? "other" : labelledEngineAt(page, offset),
           true
         )
       )
     : spans.map((span) =>
         tighten(
           judgeStatementPlacement(spanEngineScopes(segments, text, span), profile, named),
-          owner ? labelledEngineOver(text, span, entryScope, owner, markers) : null,
+          page ? labelledEngineOver(page, span) : null,
           false
         )
       );
