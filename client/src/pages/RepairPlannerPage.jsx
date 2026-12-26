@@ -418,7 +418,7 @@ function TasksPanel({ tasks }) {
 }
 
 // The brief's symptom sentences (PL-2). Kept apart from the tasks so none of
-// them reads as a repair, with any hazard warning still on screen.
+// them reads as a repair. Their hazards still count in readiness.
 function SuggestedDiagnosticsPanel({ suggestions }) {
   if (!suggestions?.length) {
     return null;
@@ -427,7 +427,7 @@ function SuggestedDiagnosticsPanel({ suggestions }) {
   return (
     <SectionCard
       title="Suggested diagnostic actions"
-      description="Symptoms from your description. They were not planned as repairs or looked up in your documents, and they do not change the readiness score. To plan one, name the work in your brief, for example “Diagnose the brake squeal”."
+      description="Symptoms from your description. They were not planned as repairs or looked up in your documents. A hazard warning here still has to be acknowledged. To plan one, name the work in your brief, for example “Diagnose the brake squeal”."
     >
       <ul className="space-y-2">
         {suggestions.map((suggestion) => (

@@ -913,7 +913,7 @@ function checkReadiness(record) {
   if (!record.outputs || level === undefined) {
     return { i2: notApplicable("no readiness was produced"), i3: notApplicable("no readiness was produced") };
   }
-  const i2 = (record.tasks ?? []).some((task) => task.safetyCritical) && level === "ready"
+  const i2 = [...(record.tasks ?? []), ...(record.suggestedDiagnostics ?? [])].some((task) => task.safetyCritical) && level === "ready"
     ? ["a safety-critical task reached ready before acknowledgment"]
     : [];
   const status = record.outcome.evidenceStatus;

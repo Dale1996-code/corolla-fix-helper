@@ -413,18 +413,14 @@ function isRequestWithoutOwnSubject(sentence) {
   );
 }
 
-// True of a task the owner can acknowledge, untrue of a suggestion, which never
-// blocks a rating. The hazard itself is always kept.
-const ACKNOWLEDGMENT_SENTENCE =
-  / ?This is why the task cannot be marked Ready without acknowledging the risk\./g;
-
 // --- Tool: extract_repair_tasks -------------------------------------------
 
 /**
  * `tasks` are what the plan is built on and scored against.
  * `suggestedDiagnostics` are the brief's symptom and context sentences: shown
  * with their hazard warnings, given no task id, so no claim can attach to one
- * and nothing counts one as a repair.
+ * and nothing counts one as a repair. A hazard in one still blocks readiness and
+ * needs acknowledging, exactly as it would in a task.
  *
  * A brief that ONLY describes symptoms has nothing else to plan, so its
  * sentences stay tasks (the manuals are still searched) and each carries
@@ -506,7 +502,8 @@ export function extractRepairTasks({ brief } = {}) {
       suggestedDiagnostics.push({
         title: entry.title,
         system: entry.system,
-        safetyFlags: entry.safetyFlags.map((flag) => flag.replace(ACKNOWLEDGMENT_SENTENCE, "")),
+        safetyFlags: entry.safetyFlags,
+        safetyCritical: entry.safetyCritical,
       });
     } else {
       tasks.push({
@@ -754,8 +751,9 @@ function resolveTaskSafety(task) {
  * else, including leaving it out, counts as not confirmed. No production caller
  * can supply "confirmed" today, so `ready` is unreachable in the app (PL-1).
  *
- * `suggestedDiagnostics` only add a line saying they were not planned; they
- * never change the score, the level, or what must be acknowledged (PL-2). Tasks
+ * `suggestedDiagnostics` are not repairs, so they add a line saying they were
+ * not planned (PL-2). Their HAZARDS count exactly as a task's do: the safety row,
+ * the warning, and the acknowledgment (owner decision, 2026-12-26). Tasks
  * that are themselves suggestions (a symptom-only brief) name no repair, so they
  * score nothing and stay `not_ready`; their hazards still need acknowledging.
  *
@@ -792,7 +790,7 @@ export function checkRepairReadiness({
   // computed in extractRepairTasks from the full fragment, while criticality was
   // re-derived here from the (truncated) title plus the system name -- so a task
   // could be blocked with no warning, or warned about without blocking.
-  const assessed = tasks.map((task) => ({
+  const assessed = [...tasks, ...suggestedDiagnostics].map((task) => ({
     task,
     assessment: resolveTaskSafety(task),
   }));

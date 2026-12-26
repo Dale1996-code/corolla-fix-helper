@@ -99,12 +99,12 @@ for (const followUp of [
   });
 }
 
-test("a suggestion has no task id and keeps its hazard warning without the acknowledgment sentence", () => {
+test("a suggestion has no task id and keeps its hazard and warning unchanged", () => {
   const { tasks, suggestedDiagnostics } = extractRepairTasks({ brief: PADS_BRIEF });
   assert.deepEqual(tasks.map((task) => task.id), [1]);
   assert.equal("id" in suggestedDiagnostics[0], false);
-  assert.match(suggestedDiagnostics[0].safetyFlags.join(" "), /Brake work affects stopping safety/);
-  assert.doesNotMatch(suggestedDiagnostics[0].safetyFlags.join(" "), /cannot be marked Ready/);
+  assert.equal(suggestedDiagnostics[0].safetyCritical, true);
+  assert.deepEqual(suggestedDiagnostics[0].safetyFlags, tasks[0].safetyFlags);
 });
 
 test("a symptom-only brief keeps its tasks, labelled as suggested diagnostic actions", () => {
@@ -123,18 +123,76 @@ const SATISFIED = {
   parts: { status: "satisfied", required: [], missing: [] },
 };
 
-test("a suggestion adds a line to readiness and changes nothing else", () => {
-  const { tasks, suggestedDiagnostics } = extractRepairTasks({ brief: `${OIL} The brakes squeal when I stop.` });
+test("a suggestion without a hazard adds a line to readiness and changes nothing else", () => {
+  const symptom = "The engine idles rough.";
+  const { tasks, suggestedDiagnostics } = extractRepairTasks({ brief: `${OIL} ${symptom}` });
   const base = { tasks, requirements: SATISFIED, evidenceStatus: "facts_verified" };
   const without = checkRepairReadiness(base);
   const withSuggestion = checkRepairReadiness({ ...base, suggestedDiagnostics });
-  const line = withSuggestion.gaps.find((gap) => gap.includes("The brakes squeal when I stop."));
+  const line = withSuggestion.gaps.find((gap) => gap.includes(symptom));
 
   assert.match(line, /suggested diagnostic action/i);
   assert.match(line, /not planned as a repair/i);
   assert.deepEqual({ ...withSuggestion, gaps: without.gaps }, without);
   assert.equal(withSuggestion.level, "almost_ready");
 });
+
+// Owner decision, 2026-12-26: a hazard in a suggested action keeps the
+// acknowledgment and readiness requirements it had as a task. `asTasks` is the
+// task list this brief produced before PL-2.
+const PUMP_BRIEF = "Change the oil. The water pump is leaking.";
+
+function pumpBeforeAndAfter({ skillLevel, ackSafety, ownRequirements = SATISFIED }) {
+  const { tasks, suggestedDiagnostics } = extractRepairTasks({ brief: PUMP_BRIEF });
+  const pump = extractRepairTasks({ brief: "The water pump is leaking." }).tasks[0];
+  const asTasks = [...tasks, { ...pump, id: 2, suggestedDiagnostic: undefined }];
+  const base = { skillLevel, ackSafety, evidenceStatus: "facts_verified" };
+
+  assert.deepEqual(titles(tasks), ["Change the oil."]);
+  assert.deepEqual(titles(suggestedDiagnostics), ["The water pump is leaking."]);
+  return {
+    before: checkRepairReadiness({ ...base, tasks: asTasks, requirements: ownRequirements }),
+    after: checkRepairReadiness({ ...base, tasks, suggestedDiagnostics, requirements: SATISFIED }),
+  };
+}
+
+const RANK = { not_ready: 0, almost_ready: 1, ready: 2 };
+
+function assertNotRaised({ before, after }) {
+  assert.ok(after.score <= before.score, `score rose ${before.score} -> ${after.score}`);
+  assert.ok(RANK[after.level] <= RANK[before.level], `level rose ${before.level} -> ${after.level}`);
+}
+
+for (const ackSafety of [false, true]) {
+  test(`the leaking water pump's hazard counts as it did as a task (acknowledged: ${ackSafety})`, () => {
+    // Intermediate skill, so the safety row is the only one the pump touches.
+    const { before, after } = pumpBeforeAndAfter({ skillLevel: "intermediate", ackSafety });
+
+    assertNotRaised({ before, after });
+    assert.equal(after.score, before.score);
+    assert.equal(after.level, before.level);
+    assert.equal(after.safetyCritical, true);
+    assert.equal(after.safetyAcknowledged, ackSafety);
+    assert.deepEqual(after.safetyFlags, before.safetyFlags);
+    assert.equal(after.gaps.some((gap) => /Safety-critical work detected/.test(gap)), !ackSafety);
+  });
+}
+
+// Known to fail: dropping the pump as a task also drops its difficulty and its
+// own tools and parts. Awaiting the owner's decision.
+for (const ackSafety of [false, true]) {
+  test(`a beginner's score does not rise because the pump is a suggestion (acknowledged: ${ackSafety})`, { todo: "PL2-skill" }, () => {
+    assertNotRaised(pumpBeforeAndAfter({ skillLevel: "beginner", ackSafety }));
+  });
+
+  test(`the pump's own missing tools and parts do not vanish (acknowledged: ${ackSafety})`, { todo: "PL2-requirements" }, () => {
+    const ownRequirements = {
+      tools: { status: "unmet", required: ["pulley holder"], missing: ["pulley holder"] },
+      parts: { status: "unmet", required: ["pump gasket"], missing: ["pump gasket"] },
+    };
+    assertNotRaised(pumpBeforeAndAfter({ skillLevel: "intermediate", ackSafety, ownRequirements }));
+  });
+}
 
 test("a symptom-only plan is never more than not ready, even acknowledged and confirmed", () => {
   const { tasks } = extractRepairTasks({ brief: "The brakes squeal when I stop." });
@@ -216,8 +274,8 @@ test("suggestions and their warnings appear in every output, and never as an ite
 
   assert.deepEqual(titles(artifacts.tasks), [OIL]);
   assert.deepEqual(titles(artifacts.suggestedDiagnostics), [symptom]);
-  assert.equal(artifacts.readiness.safetyCritical, false);
-  assert.equal(artifacts.planRunId, undefined, "nothing to acknowledge");
+  assert.equal(artifacts.readiness.safetyCritical, true);
+  assert.ok(artifacts.planRunId, "the suggestion's hazard must be acknowledgeable");
   assert.deepEqual(artifacts.checklist.map((item) => item.task), [OIL]);
   assert.deepEqual(artifacts.checklistDraft.items, [{ text: OIL }]);
   assert.equal(artifacts.checklistDraft.title, OIL);
@@ -258,14 +316,17 @@ test("a symptom-only plan labels its task in every output and stays not ready", 
   assert.ok(artifacts.planRunId, "its hazard still has an acknowledgment");
 });
 
-test("acknowledging the repair's risk keeps the suggestion line", async () => {
-  const { artifacts } = await run(PADS_BRIEF);
+test("a suggestion's hazard is acknowledged through the route, and the suggestion line stays", async () => {
+  const { artifacts } = await run(`${OIL} ${SYMPTOM.replace("They", "The brakes")}`);
+  assert.equal(artifacts.readiness.safetyAcknowledged, false);
   const response = await request(createApp())
     .post(`/api/repair-plan/${artifacts.planRunId}/safety-acknowledgment`)
     .send({ acknowledged: true })
     .expect(200);
 
-  assert.ok(response.body.readiness.gaps.some((gap) => gap.includes(SYMPTOM)));
+  assert.equal(response.body.readiness.safetyAcknowledged, true);
+  assert.equal(response.body.readiness.score, artifacts.readiness.score + 20);
+  assert.ok(response.body.readiness.gaps.some((gap) => gap.includes("The brakes squeal when I brake.")));
 });
 
 test("a recorded run keeps its suggestions, so an offline replay rebuilds the same text", async () => {

@@ -74,8 +74,9 @@ dead, broken, …). Anything else stays a repair task:
 | "The brakes grind. They need replacing." | The first sentence stays a task: a sentence that points back ("it", "that", "both") without naming a part, or a request too short to be a task itself, keeps every symptom sentence in the brief a task |
 
 **What a suggestion does.** It has no task id, so no claim can attach to one, and
-it never enters coverage, the evidence status, the score, or the
-acknowledgment. It is shown under "Suggested diagnostic actions" on the page and
+it never enters coverage, the evidence status, or the skill, tool, and part rows.
+**Its hazard counts exactly as a task's does** (owner decision, 2026-12-26): the
+safety row stays unearned and `ready` stays blocked until it is acknowledged. It is shown under "Suggested diagnostic actions" on the page and
 in the plan text, the mechanic handoff, and the saved checklist's notes (never
 as an item), each time with its hazard warning. Readiness adds one line saying
 it was not planned.
@@ -87,12 +88,13 @@ labelled "Suggested diagnostic action: …". Readiness is always 0 and
 
 **Known limits.** The rule is a word list. A suggestion is not looked up in the
 manuals. A real job worded only as a symptom ("The water pump is leaking.")
-beside a named repair becomes a suggestion, so its hazard no longer costs the 20
-safety points; that can move a plan from `not_ready` to `almost_ready`, never to
-`ready`. The same happens when the named repair is worded without its system
-("The brakes squeal. I think the pads need replacing."): the safety classifier
-does not see brake work in the second sentence, so only the suggestion carries
-the warning. In the other direction, unusual wording ("I bought the brake pads last
+beside a named repair becomes a suggestion, so its difficulty and its own tools
+and parts stop counting. For "Change the oil. The water pump is leaking." a
+beginner gains the 30 skill points (40 → 70 unacknowledged, 60 → 90
+acknowledged, so `not_ready` can become `almost_ready`), and up to 20 points each
+for tools and parts if the pump's own had been found and were missing. `ready`
+stays unreachable. Both are `todo` rows (`PL2-skill`, `PL2-requirements`) in
+`plannerSuggestedDiagnostics.test.js`, awaiting the owner. In the other direction, unusual wording ("I bought the brake pads last
 week.") is still a task. Naming the work ("Diagnose the brake squeal") always
 makes it one.
 

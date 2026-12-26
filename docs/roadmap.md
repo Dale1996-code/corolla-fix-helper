@@ -729,22 +729,24 @@ and a new row, S-7, for tool and part requirements, which are not matched becaus
 socket" rarely names the task's part. *Not changed:* the planner's instructions to the model still
 describe the task match for a `numeric_spec` only.
 
-*PL-2, a symptom is not a repair (owner decision 2026-12-11; rule approved 2026-12-25; **done**).* A
+*PL-2, a symptom is not a repair (owner decision 2026-12-11; rule approved 2026-12-25, amended
+2026-12-26; **done** but for one open question).* A
 brief sentence that only describes a symptom or background is a suggested diagnostic action, not a
-task: it cannot be cited, never counts toward coverage, the score, or the acknowledgment, and is shown
+task: it cannot be cited and never counts toward coverage or the skill, tool, and part rows. Its hazard
+keeps the acknowledgment and readiness requirements it had as a task (the amendment), and it is shown
 with its hazard warning on the page, in the plan text, the handoff, and the saved checklist's notes. A
 sentence that asks for work, names a failed part, or is unclear stays a task. A brief that names no
 repair is still searched, but its tasks are labelled suggested diagnostic actions and it always reads
 `not_ready`, 0. *Evidence:* the five D7 rows in `server/test/plannerL0Pins.test.js` are ordinary tests;
 `server/test/plannerSuggestedDiagnostics.test.js` covers the rest. Run offline with the repair itself
-fully covered, all five briefs go `partial` → `facts_verified`; readiness changes only for the
-jack-stands brief, whose stray hazard cost 20 points before acknowledgment (70 → 90, `almost_ready` both
-times; with tools and parts unknown, 30 → 50, `not_ready` → `almost_ready`). `eval:planner:replay` gives
+fully covered, all five briefs go `partial` → `facts_verified` and no readiness score or level changes. `eval:planner:replay` gives
 the same output before and after on the synthetic capture (0 changes) and the pilot capture (0 of 23
 verdicts, 0 statuses, 0 readiness levels; its 1 changed draft note is PL-1's). *Cost, accepted:* a
 suggestion is not looked up in the manuals, and a real job worded only as a symptom ("The water pump is
-leaking.") beside a named repair becomes one, so its hazard no longer costs the 20 safety points.
-*Left open:* unusual wording is still read as a task.
+leaking.") beside a named repair becomes one. *Open question for the owner:* that also drops the job's
+difficulty and its own tools and parts, so for "Change the oil. The water pump is leaking." a beginner
+gains 30 points (40 → 70, `not_ready` → `almost_ready`; 60 → 90 once acknowledged), and up to 20 each
+for tools and parts found missing (`todo` rows `PL2-skill`, `PL2-requirements`). *Left open:* unusual wording is still read as a task.
 
 **N10 — Vehicle-specific library cleanup (soft archive).**
 *Problem:* the library holds documents for other plants, other engines, and equipment the car does
