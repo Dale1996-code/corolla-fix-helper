@@ -931,9 +931,8 @@ production code and must be reviewable alone (owner decision D5).
   fails loudly, not because today's output is ideal.
 - *Natural-phrasing set (deterministic phantom-task tests, owner decision D7):* the five briefs
   from probe A4. Each asserts the **desired** behavior (no task that is a symptom or context
-  sentence, and no spurious safety-critical flag) and carries `todo: "F3-phantom-task"`. They
-  report as `todo`, keep the suite green, and turn it red the moment one starts passing, so
-  the row must then be updated (same mechanism as `evidenceOracle.test.js`).
+  sentence, and no spurious safety-critical flag). They carried `todo: "F3-phantom-task"`
+  until roadmap PL-2 and are ordinary tests now.
 - *Known-gap rows:* S4 should flag lifting and wheel retention (`todo: "F4-brake-lifting"`); S6
   should not be rated beginner/non-critical (`todo: "F4-engine-mount"`). Desired behavior is
   written as the assertion; nothing is "fixed".
@@ -1009,7 +1008,7 @@ that passes it.
 | D4 | Staging. | **Approved: start with S1, S2, S8.** | 6.2 table of what the first baseline can and cannot score; Phase 6 staged as pilot, 6a, 6b. |
 | D5 | Production edits P-1 (lazy retriever) and P-2 (export instructions). | **Conditionally approved:** minimal, isolated, covered by regression tests. | P-1 is Phase 1a alone; P-2 is its own PR before Phase 3; each has named regression tests (14.2, 15.1). |
 | D6 | Should `verified`/`ready` eventually require completeness? | **Settled by roadmap PL-1** (direction 2026-12-11, design 2026-12-25): the two are reported separately. `verified` is renamed `facts_verified`, every plan reports `procedureCompleteness: "not_confirmed"`, and nothing reaches `ready`. Completeness is never inferred. | A1 is now pinned, at its new result, in `plannerProcedureCompleteness.test.js` and NEG-IP-1; A2 stays an unpinned measurement. Appendix A records what was measured before PL-1. |
-| D7 | Phantom tasks from natural phrasing (F3) as a future roadmap item. | **Deferred, but include the deterministic phantom-task tests.** | Phase 1b natural-phrasing `todo` rows (14.2). |
+| D7 | Phantom tasks from natural phrasing (F3) as a future roadmap item. | **Settled by roadmap PL-2** (rule approved 2026-12-25): a symptom or context sentence is a suggested diagnostic action, not a task. | The five natural-phrasing rows (14.2) are ordinary tests now. Appendix A records what was measured before PL-2. |
 | D8 | Who runs Tier B/D. | **Confirmed: your local machine.** | Section 4 note; Phases 4 and 6. |
 
 | D9 | Scope trims (14.1). | **Approved with conditions.** Deferred: `--compare`, loop-level replay, automated spot-check sampling, separate Tables 4-7. Token tee only if provider-side controls are verified first, with strict run- and request-count limits regardless. Q2-Q4 deferred as separate metrics, but wrong-engine/wrong-variant detection stays (P2, P3, negative tests). The first report must identify `verified`/`ready` plans lacking essential confirmed facts. Extractor/tool-schema hashes deferred if every capture keeps the exact revision and relevant configuration. | 14.1 conditions column; required block in section 11; `config` snapshot in section 10. |

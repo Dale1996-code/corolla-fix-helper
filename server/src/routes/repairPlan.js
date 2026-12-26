@@ -195,6 +195,7 @@ export function createRepairPlanRouter({
       ackSafety: acknowledged,
       requirements: record.requirements,
       evidenceStatus: record.evidenceStatus,
+      suggestedDiagnostics: record.suggestedDiagnostics,
     });
 
     const { checklist } = buildOwnerChecklist({

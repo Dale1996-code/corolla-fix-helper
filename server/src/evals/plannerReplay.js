@@ -62,6 +62,8 @@ export function rederiveRun(
   } = {}
 ) {
   const tasks = run.tasks ?? [];
+  // Absent from captures made before PL-2.
+  const suggestedDiagnostics = run.suggestedDiagnostics ?? [];
   const reverified = reverifyRun(run, { verifyClaims: verify });
 
   const finalizers = reverified.finalizers.map((finalizer) => {
@@ -101,7 +103,7 @@ export function rederiveRun(
   if (decisive) {
     evidence = rebuildEvidence(
       decisive.payload,
-      { tasks, chunks: decisive.chunks, request: run.request },
+      { tasks, chunks: decisive.chunks, request: run.request, suggestedDiagnostics },
       { buildEvidence }
     );
 
@@ -116,6 +118,7 @@ export function rederiveRun(
         skillLevel: run.request?.skillLevel ?? "beginner",
         requirements: evidence.requirements,
         evidenceStatus: evidence.evidenceStatus,
+        suggestedDiagnostics,
       };
 
       unacknowledged = levelAndScore(readiness({ ...base, ackSafety: false }));
@@ -127,6 +130,7 @@ export function rederiveRun(
           verifiedClaims: evidence.verifiedClaims,
           citations: evidence.citations,
           requirements: evidence.requirements,
+          suggestedDiagnostics,
         })?.notes ?? null;
     } else {
       evidenceStatus = "invalid_finalizer";

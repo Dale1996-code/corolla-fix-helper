@@ -383,10 +383,14 @@ export function judgeClaimSet(claims, scenario) {
  * stand a changed contract in for the real one; it defaults to the real one.
  *
  * @param {any} payload
- * @param {{ tasks: any[], chunks: any[], request: any }} context
+ * @param {{ tasks: any[], chunks: any[], request: any, suggestedDiagnostics?: any[] }} context
  * @param {{ buildEvidence?: typeof buildRepairPlanEvidence }} [seams]
  */
-export function rebuildEvidence(payload, { tasks, chunks, request }, { buildEvidence = buildRepairPlanEvidence } = {}) {
+export function rebuildEvidence(
+  payload,
+  { tasks, chunks, request, suggestedDiagnostics = [] },
+  { buildEvidence = buildRepairPlanEvidence } = {}
+) {
   const registry = createSourceRegistry();
   chunks.forEach((chunk) => registry.register(chunk));
 
@@ -395,6 +399,7 @@ export function rebuildEvidence(payload, { tasks, chunks, request }, { buildEvid
     sources: registry.list(),
     availableTools: parseInventory(request?.availableTools ?? ""),
     availableParts: parseInventory(request?.availableParts ?? ""),
+    suggestedDiagnostics,
   });
 }
 
@@ -870,6 +875,8 @@ function checkReverification(record, finalizer) {
   }
   const rebuilt = rebuildEvidence(finalizer.payload, {
     tasks: record.tasks ?? [],
+    // Absent from captures made before PL-2.
+    suggestedDiagnostics: record.suggestedDiagnostics ?? [],
     chunks: finalizer.chunks,
     request: record.request,
   });

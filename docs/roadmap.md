@@ -697,7 +697,7 @@ task-subject check needed only one shared word, `belt` (found by 2a; **fixed**: 
 when the evidence prints it only with a different modifier than the task, `subject_missing`; the same claim
 filed as a procedure, and a shared modifier word such as "engine", were closed by PL-3 below); a symptom
 or context sentence after the repair ("They squeal when I brake.") became an extra, sometimes
-safety-critical, task in five of five briefs (spec decision D7: deferred, pinned as `todo`); and
+safety-critical, task in five of five briefs (spec decision D7, settled by PL-2 below); and
 whether `verified` / `ready` should require a complete procedure was spec decision D6, settled by PL-1.
 
 *PL-1, facts verified is not procedure complete (owner decision 2026-12-11; design approved
@@ -728,6 +728,23 @@ the library), synonyms (S-5, 5 rows) and heading punctuation (S-6, 1 row), both 
 and a new row, S-7, for tool and part requirements, which are not matched because an honest "10 mm
 socket" rarely names the task's part. *Not changed:* the planner's instructions to the model still
 describe the task match for a `numeric_spec` only.
+
+*PL-2, a symptom is not a repair (owner decision 2026-12-11; rule approved 2026-12-25; **done**).* A
+brief sentence that only describes a symptom or background is a suggested diagnostic action, not a
+task: it cannot be cited, never counts toward coverage, the score, or the acknowledgment, and is shown
+with its hazard warning on the page, in the plan text, the handoff, and the saved checklist's notes. A
+sentence that asks for work, names a failed part, or is unclear stays a task. A brief that names no
+repair is still searched, but its tasks are labelled suggested diagnostic actions and it always reads
+`not_ready`, 0. *Evidence:* the five D7 rows in `server/test/plannerL0Pins.test.js` are ordinary tests;
+`server/test/plannerSuggestedDiagnostics.test.js` covers the rest. Run offline with the repair itself
+fully covered, all five briefs go `partial` → `facts_verified`; readiness changes only for the
+jack-stands brief, whose stray hazard cost 20 points before acknowledgment (70 → 90, `almost_ready` both
+times; with tools and parts unknown, 30 → 50, `not_ready` → `almost_ready`). `eval:planner:replay` gives
+the same output before and after on the synthetic capture (0 changes) and the pilot capture (0 of 23
+verdicts, 0 statuses, 0 readiness levels; its 1 changed draft note is PL-1's). *Cost, accepted:* a
+suggestion is not looked up in the manuals, and a real job worded only as a symptom ("The water pump is
+leaking.") beside a named repair becomes one, so its hazard no longer costs the 20 safety points.
+*Left open:* unusual wording is still read as a task.
 
 **N10 — Vehicle-specific library cleanup (soft archive).**
 *Problem:* the library holds documents for other plants, other engines, and equipment the car does

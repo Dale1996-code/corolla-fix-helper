@@ -144,7 +144,7 @@ function buildInitialInput(trusted) {
  * reads these instead of the model's arguments, so a model that sends
  * `ackSafety: true` or a replacement task list changes nothing.
  */
-function buildTrustedContext(request, { brief, vehicle, tasks }) {
+function buildTrustedContext(request, { brief, vehicle, tasks, suggestedDiagnostics }) {
   return Object.freeze({
     brief,
     vehicle,
@@ -155,6 +155,9 @@ function buildTrustedContext(request, { brief, vehicle, tasks }) {
     availableParts: typeof request?.availableParts === "string" ? request.availableParts : "",
     constraints: typeof request?.constraints === "string" ? request.constraints : "",
     tasks: Object.freeze(tasks.map((task) => Object.freeze({ ...task }))),
+    suggestedDiagnostics: Object.freeze(
+      suggestedDiagnostics.map((suggestion) => Object.freeze({ ...suggestion }))
+    ),
     // Always false while the plan is being generated, and there is no request
     // field or model-facing schema that can set it. Acknowledgment is a
     // decision the owner makes about a plan they have already read, so it
@@ -237,7 +240,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
   // so the task list the plan is built on can never be replaced by tool
   // arguments. A brief too vague to yield one is a failure, not a plan built on
   // a placeholder task.
-  const { tasks: canonicalTasks } = extractRepairTasks({ brief });
+  const { tasks: canonicalTasks, suggestedDiagnostics } = extractRepairTasks({ brief });
 
   if (!canonicalTasks.length) {
     return failRun("planner_invalid_output", "no_canonical_task");
@@ -247,6 +250,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
     brief,
     vehicle: vehicleLabel,
     tasks: canonicalTasks,
+    suggestedDiagnostics,
   });
 
   const tracer = createTracer({ onSpan: (span) => emit({ type: "trace", span }) });
@@ -265,6 +269,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
     // Canonical from the start: the UI shows the server's task list whether or
     // not the model ever calls extract_repair_tasks.
     tasks: trusted.tasks,
+    suggestedDiagnostics: trusted.suggestedDiagnostics,
     citations: [],
     readiness: null,
     checklist: [],
@@ -348,6 +353,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
             sources: sources.list(),
             availableTools: parseInventory(trusted.availableTools),
             availableParts: parseInventory(trusted.availableParts),
+            suggestedDiagnostics: trusted.suggestedDiagnostics,
           });
 
           if (evidence.valid) {
@@ -467,6 +473,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
         requirements: finalizedPlan.requirements,
         evidenceStatus: finalizedPlan.evidenceStatus,
         procedureCompleteness: finalizedPlan.procedureCompleteness,
+        suggestedDiagnostics: trusted.suggestedDiagnostics,
       });
 
       artifacts.readiness = readiness;
@@ -481,6 +488,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
         // Parts copy comes from VERIFIED part requirements, not from whatever the
         // model typed into draft_handoff_notes.
         partsNeeded: finalizedPlan.requirements.parts.required.join(", "),
+        suggestedDiagnostics: trusted.suggestedDiagnostics,
       });
       artifacts.citations = finalizedPlan.citations;
       artifacts.requirements = finalizedPlan.requirements;
@@ -498,6 +506,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
           skillLevel: trusted.skillLevel,
           requirements: finalizedPlan.requirements,
           evidenceStatus: finalizedPlan.evidenceStatus,
+          suggestedDiagnostics: trusted.suggestedDiagnostics,
         });
       }
 
@@ -515,6 +524,7 @@ export async function runRepairPlannerAgent(request, options = {}) {
         verifiedClaims: finalizedPlan.verifiedClaims,
         citations: finalizedPlan.citations,
         requirements: finalizedPlan.requirements,
+        suggestedDiagnostics: trusted.suggestedDiagnostics,
       });
       artifacts.checklistDraftId = planRuns.saveChecklistDraft(artifacts.checklistDraft);
 

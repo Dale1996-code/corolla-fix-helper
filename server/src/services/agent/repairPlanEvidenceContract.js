@@ -1059,12 +1059,50 @@ export function buildRequirementGroups({ accepted, availableTools, availablePart
 }
 
 /**
+ * A task's title as the owner reads it. A brief that only describes symptoms
+ * plans those symptoms, and each must say it is not a confirmed repair (PL-2).
+ */
+export function taskLabel(task) {
+  return task?.suggestedDiagnostic ? `Suggested diagnostic action: ${task.title}` : task?.title;
+}
+
+/**
+ * The lines for the brief's symptom sentences, shared by the plan text, the
+ * mechanic handoff, and the saved checklist's notes so no copy loses a warning.
+ *
+ * @param {readonly any[]} suggestedDiagnostics
+ * @returns {string[]}
+ */
+export function describeSuggestedDiagnostics(suggestedDiagnostics) {
+  if (!suggestedDiagnostics.length) {
+    return [];
+  }
+
+  return [
+    "Suggested diagnostic actions (from your description, not planned as repairs)",
+    ...suggestedDiagnostics.flatMap(({ title, safetyFlags }) => [
+      `- ${title}`,
+      ...safetyFlags.map((flag) => `  Warning: ${flag}`),
+    ]),
+  ];
+}
+
+/**
  * Renders the plan the owner reads.
  *
  * Built from accepted claims plus fixed organizational guidance only. The
  * model's own prose never reaches this string.
+ *
+ * @param {{ tasks: any[], accepted: any[], coverage: any[], requirements: any, gaps: string[], suggestedDiagnostics?: readonly any[] }} input
  */
-export function renderPlanText({ tasks, accepted, coverage, requirements, gaps }) {
+export function renderPlanText({
+  tasks,
+  accepted,
+  coverage,
+  requirements,
+  gaps,
+  suggestedDiagnostics = [],
+}) {
   const lines = [];
   const coverageById = new Map(coverage.map((entry) => [entry.taskId, entry]));
 
@@ -1073,7 +1111,7 @@ export function renderPlanText({ tasks, accepted, coverage, requirements, gaps }
 
   for (const task of tasks) {
     const entry = coverageById.get(task.id);
-    lines.push(`${task.id}. ${task.title}${task.safetyCritical ? "  [safety-critical]" : ""}`);
+    lines.push(`${task.id}. ${taskLabel(task)}${task.safetyCritical ? "  [safety-critical]" : ""}`);
 
     const claims = accepted.filter(
       (claim) => claim.taskId === task.id && TECHNICAL_CLAIM_KINDS.includes(claim.kind)
@@ -1093,6 +1131,10 @@ export function renderPlanText({ tasks, accepted, coverage, requirements, gaps }
     }
 
     lines.push("");
+  }
+
+  if (suggestedDiagnostics.length) {
+    lines.push(...describeSuggestedDiagnostics(suggestedDiagnostics), "");
   }
 
   const describeGroup = (label, groupData) => {
@@ -1133,9 +1175,12 @@ export function renderPlanText({ tasks, accepted, coverage, requirements, gaps }
  * The whole contract in one call.
  *
  * @param {any} payload  Raw `finalize_repair_plan` arguments from the model.
- * @param {{ tasks: any[], sources: any[], availableTools: string[], availableParts: string[] }} context
+ * @param {{ tasks: any[], sources: any[], availableTools: string[], availableParts: string[], suggestedDiagnostics?: readonly any[] }} context
  */
-export function buildRepairPlanEvidence(payload, { tasks, sources, availableTools, availableParts }) {
+export function buildRepairPlanEvidence(
+  payload,
+  { tasks, sources, availableTools, availableParts, suggestedDiagnostics = [] }
+) {
   const sourcesById = new Map(sources.map((source) => [source.id, source]));
   const validation = validateFinalizerPayload(payload, {
     tasks,
@@ -1206,6 +1251,6 @@ export function buildRepairPlanEvidence(payload, { tasks, sources, availableTool
       sourceId: claim.sourceId,
     })),
     rejectedCount: rejected.length,
-    text: renderPlanText({ tasks, accepted, coverage, requirements, gaps }),
+    text: renderPlanText({ tasks, accepted, coverage, requirements, gaps, suggestedDiagnostics }),
   };
 }
