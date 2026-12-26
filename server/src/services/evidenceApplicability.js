@@ -314,7 +314,7 @@ const UNIT =
 // or without its unit. Not nothing: a label at the very start of a chunk may
 // have lost an "Except" to the cut.
 const ROW_LABEL_BEFORE = new RegExp(`(?:[.;|)>]|\\d\\s*${UNIT}?)\\s*$`);
-const ROW_LABEL_AFTER = /^\s*(?:(?:[Ee]ngines?|ENGINES?|[Mm]odels?|MODELS?)\s*)?(?::|\d|[A-Z][a-z])/;
+const ROW_LABEL_AFTER = /^\s*(?:(?:[Ee]ngines?|ENGINES?|[Mm]odels?|MODELS?)\s*)?(?::|\d|(?!Only\b)[A-Z][a-z])/;
 // "For 2ZR-FE:" and "- 2ZR-FE:" open a row too, but only with the colon.
 const LED_LABEL_BEFORE = new RegExp(`(?:[.;|)>]|\\d\\s*${UNIT}?)\\s*(?:For|[-\\u2022])\\s*$`);
 const LABEL_COLON = /^\s*(?:engines?|models?)?\s*\)?\s*:/i;
@@ -336,12 +336,11 @@ const DIAGRAM_TITLE_AFTER = /^[^>]*>\s*(?:$|[A-Z0-9(<])/;
 const SENTENCE_END = /[.;](?=\s+[A-Z0-9(<*])/;
 const LONG_SENTENCE_END = /\.(?=\s+[A-Z0-9(<*])|;(?=\s+[A-Z(<])/g;
 const ABBREVIATION_BEFORE = /\b(?:in|ft|lbs?|lbf|qts?|gal|oz|pt|imp|U\.S|no|approx|max|min)$/i;
-// A label after text is closed when only lower-case words follow it up to a mark.
-const CLOSED_LABEL_AFTER = /^[^.;,:A-Z\d]{0,40}(?:[.;,]|$)/;
-const COMPARISON_BEFORE = /\b(?:the|a|an|as|than|like|both|same|other)\s+$/i;
-// What starts a new row, part, or heading between a figure and a label: a
-// capitalized word, or two in capitals. A qualifier ("BTDC", "A/T") is neither.
-const NEW_ITEM = /\b(?!(?:Imp|Qts?|Lbs?|Ft|Nm)\b)[A-Z][a-z]{2,}|\b[A-Z]{3,}\s+[A-Z]{3,}/;
+// "2AZ-FE ENGINE 1. CLEAN" and "2AZ-FE IGNITION SYSTEM 1. REMOVE" head every step under them.
+const OTHER_HEADING_AFTER = /^\s+[A-Z][A-Z\s/-]*\s\d{1,3}\.\s/;
+// A lettered step: "(b) Remove". One in capitals, "(A)", is a unit or a callout.
+const LETTERED_STEP = /\(\s*(?:[a-z]|\d{1,2})\s*\)\s+(?=[A-Z0-9]|for\b)/g;
+const FOOTNOTE_MARK = /\*\s?\d{1,2}\b(?!\s*:)/g;
 const LABEL_WORDS_BEFORE_FIGURE = /^\s*(?:engines?|models?)?\s*[):]*\s*$/i;
 
 // The manuals sometimes shorten a code to its family ("2AZ:"), which the tagger
@@ -365,8 +364,9 @@ const shortCodesIn = (text) =>
   }));
 
 /**
- * Every engine named in the text for the cautious reading, in order; links name
- * none. An "Others:" row beside an engine's row is every engine but that one,
+ * Every engine named in the text for the cautious reading, in order. A link
+ * ("[2AZ-FE]") says nothing about the text after it, only about the text before
+ * it. An "Others:" row beside an engine's row is every engine but that one,
  * which this reading does not work out, so it counts as another engine's.
  */
 function engineMarkersIn(text, ownerEngine) {
@@ -375,7 +375,7 @@ function engineMarkersIn(text, ownerEngine) {
   const short = shortCodesIn(text).filter(
     (code) => code.value !== own && !tagged.some((marker) => code.start < marker.end && marker.start < code.end)
   );
-  const named = [...tagged.filter((marker) => marker.kind !== "link"), ...short];
+  const named = [...tagged, ...short];
   const others = named.length
     ? [...text.matchAll(OTHERS_ROW)].map((match) => ({
         kind: "others_row",
@@ -518,6 +518,9 @@ function labelledEngineAt(page, offset) {
     if (at > offset) {
       break;
     }
+    if (marker?.kind === "link") {
+      continue;
+    }
     sentence = -1;
     if (!marker) {
       block = null;
@@ -527,7 +530,10 @@ function labelledEngineAt(page, offset) {
       const before = text.slice(Math.max(0, marker.start - 60), marker.start);
       block = "other";
       title = isTitle(marker.kind) ? "other" : title;
-      section = OTHER_HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before) ? "other" : section;
+      const heads =
+        (OTHER_HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before)) ||
+        OTHER_HEADING_AFTER.test(text.slice(marker.end, marker.end + 80));
+      section = heads ? "other" : section;
     } else if (marker.value === ownerEngine) {
       const reach = ownerLabelReach(page, marker);
       // A breadcrumb's title comes before any row in its article.
@@ -550,91 +556,84 @@ function labelledEngineAt(page, offset) {
   return offset <= sentence ? "owner" : block || section || title;
 }
 
-/**
- * How a label stands to the figure or instruction `between` starts after:
- * "wrapped" as its own ("(for X)", "(Models with X)", "for X"), "bare", or null
- * when a new row, part, or heading starts first.
- */
-function labelAfter(between) {
-  const open = openParenthesis(between);
-  const plain = (open < 0 ? between : between.slice(0, open)).replace(/\([^()]*\)/g, " ");
+/** Whether a bare label stands where a row could open: after a sentence, cell, colon, comma, or figure. */
+const standsAsRowLabel = (text, marker) => {
+  const before = text.slice(Math.max(0, marker.start - 60), marker.start);
+  return [ROW_LABEL_BEFORE, LED_LABEL_BEFORE, /[:,]\s*$/].some((opens) => opens.test(before));
+};
 
-  if (NEW_ITEM.test(plain)) {
-    return null;
+/** Whether a marker after `from` clearly opens another row or title, so it is not a label of the text before it. */
+function opensNextItem({ text, markers }, marker, from) {
+  const between = text.slice(from, marker.start);
+  // The label is the first thing after a full sentence ("40 N*m max." is not one).
+  const opensSentence = longSentenceEnd(text, from) < marker.start && /[.;]\s*(?:For\s+|<\s*)?$/.test(between);
+  const after = text.slice(marker.end, marker.end + 24);
+  const previous = markers.filter((other) => other.end <= from && other.kind !== "link").pop();
+
+  if (marker.kind === "diagram_title") {
+    // "... <2AZ-FE> NOTICE": a title where the page has used one before, or after a full sentence.
+    return /^[^>]*>\s*(?:[A-Z]{2,}|\d)/.test(after) && (previous?.kind === "diagram_title" || opensSentence);
   }
-  return open >= 0 || /(?<!\b(?:as|than|like)\s+)\b(?:for|on|with)\s+(?:the\s+)?$/.test(between) ? "wrapped" : "bare";
-}
-
-/**
- * Whether a label printed after the figure at `offset` names that figure's
- * engine and rules the owner's out: "40 N*m (30 ft.*lbf) (for 2AZ-FE)". A
- * "(for X)" there is the figure's own, whatever title, heading, or row the
- * figure is under -- unless an owner's label stands directly before the figure
- * ("(for 2ZR-FE) 25 N*m (for 2AZ-FE) 25 N*m"). A bare code may open the next
- * row instead, so it counts only where it is closed there or the sentence
- * prints its labels after its figures.
- */
-function ruledOutAfterFigure(page, offset) {
-  const { text, ownerEngine, markers } = page;
-  const next = markers.find((marker) => marker.start > offset);
-  const label = next ? labelAfter(text.slice(offset, next.start)) : null;
-
-  if (
-    !next ||
-    next.kind === "diagram_title" ||
-    next.start > longSentenceEnd(text, offset) ||
-    !isAgainstOwner(next.value, isNegated(text, next), ownerEngine) ||
-    LABEL_COLON.test(text.slice(next.end, next.end + 24)) ||
-    !label
-  ) {
+  if (openParenthesis(between) >= 0) {
+    // "(for 2ZR-FE) 25 N*m (for 2AZ-FE) 30 N*m": each label stands directly before its figure.
+    return Boolean(previous) && LABEL_WORDS_BEFORE_FIGURE.test(text.slice(previous.end, from)) && /^[\s)]*\d/.test(after);
+  }
+  if (marker.kind === "link") {
     return false;
   }
-
-  const previous = markers.filter((marker) => marker.end <= offset).pop();
-  if (previous && !isAgainstOwner(previous.value, isNegated(text, previous), ownerEngine) && LABEL_WORDS_BEFORE_FIGURE.test(text.slice(previous.end, offset))) {
+  if (LABEL_COLON.test(after)) {
+    return true;
+  }
+  if (!ROW_LABEL_AFTER.test(after) || !standsAsRowLabel(text, marker)) {
     return false;
   }
-
+  // A bare "2AZ-FE Oil filter 25 N*m" opens a row after a full sentence, or
+  // where the row before it opened with its label too.
   return (
-    label === "wrapped" ||
-    CLOSED_LABEL_AFTER.test(text.slice(next.end, next.end + 60)) ||
-    labelsFollowFigures(page, offset)
+    opensSentence ||
+    (Boolean(previous) &&
+      !isHeading(text, previous) &&
+      standsAsRowLabel(text, previous) &&
+      previous.start >= sentenceStart(text, from) &&
+      !labelsFollowFigures({ text, markers }, from))
   );
 }
 
 /**
- * Whether a label printed after an instruction the quote holds rules the
- * owner's engine out: "... (for 2AZ-FE)", or a bare code closing it, unless the
- * code is only compared with ("as on the 2AZ-FE.").
+ * Whether the page names another engine, or rules the owner's out, right after
+ * the figure or instruction ending at `from`: in the same step, by the end of
+ * the next sentence, before any label for the owner's. No wording is listed;
+ * everything there counts unless it clearly opens the next row or title
+ * (fail closed: four reviews each found more ways to write such a label). So
+ * does a footnote ("40 N*m *1 ... *1: Only for 2AZ-FE").
  */
-function ruledOutAfterStatement({ text, ownerEngine, markers }, span) {
-  const end = longSentenceEnd(text, span.end - 1);
+function ruledOutAfter(page, from) {
+  const { text, ownerEngine, markers, resets } = page;
+  const against = (marker) => isAgainstOwner(marker.value, isNegated(text, marker), ownerEngine);
+  const steps = [...text.slice(from + 1).matchAll(LETTERED_STEP)].map((match) => from + 1 + match.index);
+  const sentence = longSentenceEnd(text, from);
+  const end = Math.min(
+    longSentenceEnd(text, Math.min(sentence + 1, text.length)) + 1,
+    ...steps,
+    ...resets.filter((reset) => reset.at > from).map((reset) => reset.at)
+  );
+  const next = markers.find((marker) => marker.start > from && marker.start < end);
 
-  return markers.some((marker) => {
-    if (
-      marker.start <= span.start ||
-      marker.start > end ||
-      marker.kind === "diagram_title" ||
-      !isAgainstOwner(marker.value, isNegated(text, marker), ownerEngine) ||
-      HEADING_BEFORE.test(text.slice(Math.max(0, marker.start - 60), marker.start)) ||
-      LABEL_COLON.test(text.slice(marker.end, marker.end + 24))
-    ) {
-      return false;
-    }
-    const from = Math.max(sentenceStart(text, marker.start), span.start);
-    const before = text.slice(from, marker.start);
-    const label = labelAfter(text.slice(Math.min(Math.max(from, span.end), marker.start), marker.start));
-    const wrapped = label === "wrapped" || (label && labelAfter(before.slice(-20)) === "wrapped");
-    const closing = CLOSED_LABEL_AFTER.test(text.slice(marker.end, marker.end + 60)) && !COMPARISON_BEFORE.test(before);
+  if (next && against(next) && !opensNextItem(page, next, from)) {
+    return true;
+  }
 
-    return hasContent(before) && Boolean(label) && (Boolean(wrapped) || closing);
+  return [...text.slice(sentenceStart(text, from), sentence).matchAll(FOOTNOTE_MARK)].some(([mark]) => {
+    const note = text.search(new RegExp(`\\*\\s?${mark.replace(/\D/g, "")}\\s*:`));
+    return note >= 0 && markers.some((marker) => marker.start > note && marker.start <= longSentenceEnd(text, note) && against(marker));
   });
 }
 
 /** Whose text a quoted statement is in: every part of it that says something must agree. */
 function labelledEngineOver(page, span) {
   const { text, markers, resets } = page;
-  if (ruledOutAfterStatement(page, span)) {
+  const opening = markers.filter((marker) => marker.start <= span.start + 12 && marker.end > span.start).pop();
+  if (ruledOutAfter(page, opening ? opening.end : span.start) || ruledOutAfter(page, Math.max(span.start, span.end - 1))) {
     return "other";
   }
 
@@ -718,7 +717,7 @@ export function judgeClaimApplicability({ claimText, chunkText, entryScope, isSp
     ? positions.map((offset) =>
         tighten(
           judgePlacement(scopeAt(segments, offset).engine, profile, named, true),
-          !page ? null : ruledOutAfterFigure(page, offset) ? "other" : labelledEngineAt(page, offset),
+          !page ? null : ruledOutAfter(page, offset) ? "other" : labelledEngineAt(page, offset),
           true
         )
       )

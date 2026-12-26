@@ -302,18 +302,53 @@ test("a qualifier between a figure and its label does not hide the label", () =>
   }
 });
 
-test("a bare code closing an instruction is its label; a comparison is not", () => {
-  refused(judge(`<2ZR-FE> Assembly. ${STEP.quote} 2AZ-FE. Then wait.`, STEP));
-  refused(judge(`<2ZR-FE> Assembly. ${STEP.quote}, 2AZ-FE. Then wait.`, STEP));
-  assert.equal(judge(`${STEP.quote} as on the 2AZ-FE. Then wait.`, STEP), "not_stated");
+// The rule since the fourth review: no wording between the two is listed. Another
+// engine named after a figure or instruction, in its step and by the end of the
+// next sentence, refuses it unless the name clearly opens the next row or title.
+test("another engine named after a figure or instruction refuses it, whatever stands between", () => {
+  const between = ["", " Maximum", " Standard", " Cold Engine", " when Hot", " with Seal Packing", " Bolt A", " (New bolt)", ".", " |", " *1", " <", " ["];
+  const labels = ["(for 2AZ-FE)", "For 2AZ-FE", "Only for 2AZ-FE", "Models with 2AZ-FE", "Vehicles with 2AZ-FE", "Except 2ZR-FE", "Engine: 2AZ-FE", "2AZ-FE", "2AZ-FE Only", "[2AZ-FE]", "This applies only to 2AZ-FE"];
+  const heads = ["Torque.", "<2ZR-FE> Torque.", "Vehicle > Engine > Oil > Installation (2ZR-FE) 1. INSTALL OIL PAN (a)", "1. INSTALL OIL PAN (for 2ZR-FE)"];
+
+  for (const head of heads) {
+    for (const item of [FIGURE, STEP]) {
+      for (const middle of between) {
+        for (const label of labels) {
+          for (const end of [".", " (b) Wipe.", ""]) {
+            const chunk = `${head} ${item.quote}${middle} ${label}${end}`;
+            refused(judge(chunk, item), chunk);
+          }
+        }
+      }
+    }
+  }
+  for (const tail of ["(for 2AZ-FE): (1) Wipe.", "<2AZ-FE> (d) Wipe.", "as on the 2AZ-FE.", "*1 Oil filter 25 N*m. Wipe. Wait. *1: Only for 2AZ-FE"]) {
+    refused(judge(`<2ZR-FE> Torque. ${FIGURE.quote} ${tail}`), tail);
+  }
+});
+
+test("another engine's name that clearly opens the next step, row, or title does not refuse the text before it", () => {
+  const title = "Vehicle > Engine > Oil > Installation (2ZR-FE) 1. INSTALL OIL PAN";
+  for (const chunk of [
+    `${title} ${FIGURE.quote} 2. INSTALL OIL FILTER (for 2AZ-FE) Use a new one.`,
+    `${title} (a) ${FIGURE.quote} (b) for 2AZ-FE: Wipe.`,
+    `${title} (a) ${FIGURE.quote} (b) Wipe the pan (for 2AZ-FE).`,
+    `${title} ${FIGURE.quote} 2AZ-FE: Oil filter 25 N*m`,
+    `${title} ${FIGURE.quote}. 2AZ-FE Oil filter 25 N*m`,
+    `Torque. 2ZR-FE ${FIGURE.quote} 2AZ-FE Oil drain plug 45 N*m`,
+    `<2ZR-FE> ${FIGURE.quote} <2AZ-FE> NOTICE: Use care.`,
+    `${title} ${FIGURE.quote}. Use a new gasket. Wipe the pan (for 2AZ-FE).`,
+  ]) {
+    assert.equal(judge(chunk), "applies", chunk);
+  }
+  assert.equal(judge(`Torque. (for 2ZR-FE) 40 N*m (for 2AZ-FE) 45 N*m`, { quote: "Torque. (for 2ZR-FE) 40 N*m", claim: "The torque is 40 N*m." }), "applies");
+});
+
+test("a heading that opens with another engine covers the steps under it", () => {
+  refused(judge("<2ZR-FE> 2AZ-FE ENGINE 1. CLEAN PAN Wipe. 2. INSTALL PLUG Oil drain plug 40 N*m."));
+  refused(judge("2AZ-FE IGNITION SYSTEM 1. REMOVE COIL Pull. 2. INSTALL PLUG Oil drain plug 40 N*m."));
 });
 
 test("an unnumbered heading covers its steps with or without 'for'", () => {
   refused(judge("IGNITION SYSTEM (2AZ-FE) 1. REMOVE COIL Lift it out. 2. INSTALL PLUG Oil drain plug 40 N*m."));
-});
-
-test("a part or title between a figure and a label starts the next item", () => {
-  assert.equal(judge("Torque. Oil drain plug 40 N*m Oil filter (for 2AZ-FE) 25 N*m"), "not_stated");
-  assert.equal(judge("Torque. Oil drain plug 40 N*m INSTALL OIL FILTER (for 2AZ-FE) Use a new one."), "not_stated");
-  assert.equal(judge("<2ZR-FE> Oil drain plug 40 N*m <2AZ-FE> NOTICE: Use care."), "applies");
 });

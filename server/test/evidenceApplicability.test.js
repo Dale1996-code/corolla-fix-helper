@@ -206,7 +206,7 @@ test("the stored entry scope decides for a chunk that prints no marker of its ow
 
 test("conflicting scope: the marker nearest the figure decides, and an inherited legend refuses", () => {
   // The chunk sits in a 2ZR-FE article but the figure is in a 2AZ-FE block.
-  const chunkText = "Bolt 25 N*m. Bracket (for 2AZ-FE) Bolt 30 N*m";
+  const chunkText = "Bolt 25 N*m. 2. INSTALL BRACKET (for 2AZ-FE) Bolt 30 N*m";
   const title = { engine: { value: "2ZR-FE", exclude: false, kind: "article_title" }, plant: null };
   assert.equal(judgeFigure({ chunkText, figure: "25", entry: title }).verdict, "applies");
   assert.equal(judgeFigure({ chunkText, figure: "30", entry: title }).reason, "wrong_variant");
