@@ -59,11 +59,11 @@ const CHUNK_READERS = {
 // evidence, so they need no archive filter -- and the test below holds them to
 // that: every chunk query in such a file must be exactly
 // "SELECT <columns> FROM document_chunks WHERE id IN (...)" or "... WHERE id = ?",
-// with no join, no other condition, and no other way in. Empty on main. N5 P3
-// (#210)'s services/chunkEntryScopeService.js belongs here once it is rebased
-// onto main (docs/library-archive.md, "N5 integration"); listing it in
-// CHUNK_READERS instead would skip the shape check.
-const CHUNK_ID_READERS = {};
+// with no join, no other condition, and no other way in (docs/library-archive.md,
+// "N5 integration"). Listing one in CHUNK_READERS instead would skip the check.
+const CHUNK_ID_READERS = {
+  "services/chunkEntryScopeService.js": "N5 P3: the stored engine scope of chunks Ask already retrieved",
+};
 
 // One whole query against document_chunks keyed only by chunk id: a template
 // literal or a quoted string, plain column names, one id condition.

@@ -4,6 +4,8 @@ import test from "node:test";
 // Pure contract logic: no database, no network. Safe to import directly.
 import { deriveEvidenceStatus, verifyEvidence } from "../src/services/askEvidenceContract.js";
 import { verifyClaims } from "../src/services/agent/repairPlanEvidenceContract.js";
+import { ENTRY_SCOPE_VERSION } from "../src/services/evidenceApplicability.js";
+import { EMPTY_APPLICABILITY_PROFILE } from "../src/services/vehicleApplicabilityProfile.js";
 import { ASK_ORACLE, EVIDENCE_ORACLE, PLANNER_ORACLE } from "./fixtures/evidenceOracle.js";
 
 // Drives every row of the evidence oracle through the real verifiers. A row the
@@ -38,8 +40,14 @@ function askOutcome(row) {
         pageNumber: 1,
         chunkIndex: 0,
         chunkText: row.chunkText,
+        ...(row.entryScope
+          ? { scopeAtStart: JSON.stringify(row.entryScope), scopeVersion: ENTRY_SCOPE_VERSION }
+          : {}),
       },
-    ]
+    ],
+    // N5 P3: a row without an engine code is judged as Ask judges before the
+    // owner saves one -- unknown.
+    { applicabilityProfile: { ...EMPTY_APPLICABILITY_PROFILE, engineCode: row.engineCode ?? null } }
   );
   const status = deriveEvidenceStatus(result);
   const supported = result.documentSupported.length === 1;

@@ -4,19 +4,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-// N5 P1 CLASSIFIES and P2 PERSISTS; neither enforces. The applicability tagger
-// may be used by its own read-only diagnostic scripts and by the code that
-// WRITES each chunk's scope, and nothing else until P3/P4, when filtering and
-// claim verification are switched on deliberately, with their own tests and an
-// owner decision. This guard reads source text only (it never imports a
-// module), and fails the moment any other server module -- retrieval, the Ask
-// verifier, the planner, a route -- references the tagger, the persisted-scope
-// module, or the scope columns themselves. When P3/P4 land, extend the allow
-// lists in the same change that wires enforcement in.
+// N5 P1 CLASSIFIES and P2 PERSISTS. P3 (this guard's first widening) ENFORCES
+// in exactly one place: the Ask verifier's last step, which may only reject
+// more. Retrieval (P4) and the Repair Planner (P6) still enforce nothing.
+//
+// So the tagger may be used by its own read-only diagnostic scripts, by the
+// code that WRITES each chunk's scope, and by the applicability check the Ask
+// verifier calls; the scope columns may be read only to hand that check a
+// chunk's stored entry scope. This guard reads source text only (it never
+// imports a module), and fails the moment any other server module --
+// retrieval, the embedding cache, the planner, a route -- references the
+// tagger, the check, the persisted-scope module, or the scope columns. When P4
+// or P6 lands, extend the allow lists in the same change that wires it in.
 //
 // applicabilityScopeNotRead.test.js is the runtime half: it fills the columns
-// with another engine's scope and proves Ask, the planner, and retrieval return
-// exactly what they return with the columns empty.
+// with another engine's scope and proves retrieval, the planner, and what the
+// model is shown do not change, and that Ask's verdict changes only through a
+// stored scope written by the current tagger version.
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcRoot = path.join(serverRoot, "src");
@@ -28,7 +32,16 @@ const TAGGER_ALLOWED = new Set([
   "scripts/diagnoseApplicability.js",
   "scripts/checkApplicabilityLabels.js",
   "services/chunkScopePersistence.js",
+  "services/evidenceApplicability.js",
 ]);
+
+// Who may run the applicability CHECK (N5 P3): the check itself and the Ask
+// verifier. Not the planner (P6) and not retrieval (P4).
+const CHECK_ALLOWED = new Set(["services/evidenceApplicability.js", "services/askEvidenceContract.js"]);
+
+// Who may load a chunk's stored entry scope for that check: the loader and the
+// Ask core, which hands it to the verifier after retrieval is done.
+const ENTRY_SCOPE_LOADER_ALLOWED = new Set(["services/chunkEntryScopeService.js", "services/aiAnswerService.js"]);
 
 // Who may compute a scope to STORE: the chunk rebuild and the backfill.
 const PERSISTENCE_ALLOWED = new Set([
@@ -37,8 +50,8 @@ const PERSISTENCE_ALLOWED = new Set([
   "services/applicabilityBackfill.js",
 ]);
 
-// Who may name the columns: the migration that adds them and the code that
-// writes them. The backfill reads `scope_version` only to find chunks still
+// Who may name the columns: the migration that adds them, the code that writes
+// them, and the one loader that reads them for the Ask verifier. The backfill reads `scope_version` only to find chunks still
 // to tag (that is what makes it resumable) and never acts on a scope's value.
 const COLUMN_ALLOWED = new Set([
   "initDatabase.js",
@@ -46,6 +59,7 @@ const COLUMN_ALLOWED = new Set([
   "services/documentChunkService.js",
   "services/applicabilityBackfill.js",
   "scripts/backfillApplicability.js",
+  "services/chunkEntryScopeService.js",
 ]);
 const SCOPE_COLUMN = /\b(?:scope_at_start|scope_version)\b/;
 
@@ -76,7 +90,31 @@ test("only the tagger, its read-only scripts, and the scope writer reference app
   assert.deepEqual(
     unexpected,
     [],
-    `applicability filtering is not enabled yet (N5 P1/P2 classify and store only), but these modules reference the tagger: ${unexpected.join(", ")}`
+    `only the Ask verifier's applicability check enforces scope (N5 P3), but these modules reference the tagger: ${unexpected.join(", ")}`
+  );
+});
+
+test("only the Ask verifier runs the applicability check (N5 P3; not retrieval, not the planner)", () => {
+  const unexpected = referencing((text) => text.includes("evidenceApplicability")).filter(
+    (file) => !CHECK_ALLOWED.has(file)
+  );
+
+  assert.deepEqual(
+    unexpected,
+    [],
+    `retrieval (N5 P4) and the planner (N5 P6) do not enforce applicability yet, but these modules reference the check: ${unexpected.join(", ")}`
+  );
+});
+
+test("only the Ask core loads a chunk's stored entry scope", () => {
+  const unexpected = referencing((text) => text.includes("chunkEntryScopeService")).filter(
+    (file) => !ENTRY_SCOPE_LOADER_ALLOWED.has(file)
+  );
+
+  assert.deepEqual(
+    unexpected,
+    [],
+    `the stored scope reaches the Ask verifier only, but these modules load it: ${unexpected.join(", ")}`
   );
 });
 
@@ -98,7 +136,7 @@ test("nothing outside the migration and the writers names the scope columns", ()
   assert.deepEqual(
     unexpected,
     [],
-    `scope_at_start / scope_version must not be read until enforcement lands (N5 P3/P4), but these modules name them: ${unexpected.join(", ")}`
+    `scope_at_start / scope_version are read only by the Ask verifier's loader (N5 P3), but these modules name them: ${unexpected.join(", ")}`
   );
 });
 
@@ -135,6 +173,8 @@ test("the guard watches the modules that would enforce", () => {
     "services/chunkEmbeddingService.js",
     "services/askEvidenceContract.js",
     "services/aiAnswerService.js",
+    "services/evidenceApplicability.js",
+    "services/chunkEntryScopeService.js",
     "services/agent/repairTools.js",
     "services/agent/repairPlanEvidenceContract.js",
     "routes/ask.js",

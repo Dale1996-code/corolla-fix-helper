@@ -473,6 +473,9 @@ test("KNOWN LIMIT: the header is read from a row's own label, so a row that reli
 // ---- Nothing else moved ----
 
 test("F4 adds no rejection reason: the new rejections are details of row_mismatch", () => {
+  // Still an exact pin. The two applicability reasons were added on purpose by
+  // N5 P3 (a separate check that runs after the row check); F4's own
+  // rejections remain details of row_mismatch.
   assert.deepEqual(
     [...ASK_REJECTION_REASONS],
     [
@@ -483,6 +486,8 @@ test("F4 adds no rejection reason: the new rejections are details of row_mismatc
       "unrecognized_figure",
       "subject_mismatch",
       "row_mismatch",
+      "wrong_variant",
+      "variant_unresolved",
       "unsourced_specification",
       "unsourced_gap_specification",
     ]

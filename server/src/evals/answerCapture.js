@@ -51,8 +51,12 @@ export const INVALID_REPLY = "invalid_reply";
  * by. A reply the validator refuses gets no item verdicts and the status
  * `invalid_reply`, with the validator's reason.
  *
+ * `applicabilityProfile` is the owner's variant details the reply is judged
+ * under (N5 P3); omitted, the engine is unknown, as verifyEvidence assumes.
+ *
  * @param {unknown} reply
  * @param {any[]} chunks
+ * @param {{ applicabilityProfile?: any }} [options]
  * @returns {{
  *   status: string,
  *   invalidReason?: string,
@@ -60,14 +64,18 @@ export const INVALID_REPLY = "invalid_reply";
  *   value: any,
  * }}
  */
-export function judgeReply(reply, chunks) {
+export function judgeReply(reply, chunks, { applicabilityProfile } = {}) {
   const validated = validateEvidencePayload(reply);
 
   if (!validated.ok) {
     return { status: INVALID_REPLY, invalidReason: validated.reason, verdicts: [], value: null };
   }
 
-  const verification = verifyEvidence(validated.value, chunks);
+  const verification = verifyEvidence(
+    validated.value,
+    chunks,
+    applicabilityProfile ? { applicabilityProfile } : undefined
+  );
   const reasons = new Map();
 
   for (const rejection of verification.rejected) {
@@ -156,6 +164,10 @@ export function buildCaptureHeader({
  * `pipelineStatus` is the status the Ask pipeline itself returned for the same
  * reply, kept as a cross-check: it should always equal `captured.status`, and
  * the capture warns when it does not.
+ *
+ * `applicabilityProfile` (N5 P3), when given, is the owner's variant details
+ * at capture time. It is stored on the record so a replay judges the reply
+ * under the same engine code; a record without one replays with it unknown.
  */
 export function buildCaptureRecord({
   caseId,
@@ -167,9 +179,10 @@ export function buildCaptureRecord({
   reply,
   chunks,
   pipelineStatus = null,
+  applicabilityProfile = null,
 }) {
   const snapshots = (Array.isArray(chunks) ? chunks : []).map(snapshotChunk);
-  const judged = judgeReply(reply, snapshots);
+  const judged = judgeReply(reply, snapshots, applicabilityProfile ? { applicabilityProfile } : {});
 
   return {
     type: "ask",
@@ -181,6 +194,7 @@ export function buildCaptureRecord({
     replySource,
     reply,
     chunks: snapshots,
+    ...(applicabilityProfile ? { applicabilityProfile: { ...applicabilityProfile } } : {}),
     captured: {
       status: judged.status,
       ...(judged.invalidReason ? { invalidReason: judged.invalidReason } : {}),
@@ -410,6 +424,7 @@ export function createReplyRecorder(generate, { fetchImpl = fetch } = {}) {
  *   caseDelayMs?: number,
  *   sleep?: (ms: number) => Promise<void>,
  *   log?: (line: string) => void,
+ *   applicabilityProfile?: any,
  * }} options
  */
 export async function captureAnswerCases({
@@ -422,6 +437,7 @@ export async function captureAnswerCases({
   caseDelayMs = 0,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   log = console.log,
+  applicabilityProfile = null,
 }) {
   writeLine(JSON.stringify(header));
 
@@ -479,6 +495,7 @@ export async function captureAnswerCases({
         reply: entry.reply,
         chunks: entry.chunks,
         pipelineStatus: typeof result?.status === "string" ? result.status : null,
+        applicabilityProfile,
       });
 
       writeLine(JSON.stringify(record));

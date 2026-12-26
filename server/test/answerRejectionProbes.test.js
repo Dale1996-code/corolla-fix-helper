@@ -20,6 +20,9 @@ import { verifyEvidence } from "../src/services/askEvidenceContract.js";
 // the row probe included -- runs over a page printing more than one row, as
 // real torque and capacity pages do.
 const TABLE_ROWS = "Oil filter cap 25 Nm Oil pan bolt 10 Nm";
+// A last invented row is printed for one engine only, as some real rows are
+// (N5 P3): the wrong_variant probe needs a figure the manual scopes to one.
+const ENGINE_ROW = "2AZ-FE engine: oil cooler bolt 12 Nm";
 
 const chunk = () => ({
   documentId: 748,
@@ -27,7 +30,7 @@ const chunk = () => ({
   originalFilename: "oil.pdf",
   pageNumber: 1,
   chunkIndex: 0,
-  chunkText: `Clean and install the oil drain plug with a new gasket. Torque : 37 Nm (377 kgf-cm, 27 ft-lbf) ${TABLE_ROWS}`,
+  chunkText: `Clean and install the oil drain plug with a new gasket. Torque : 37 Nm (377 kgf-cm, 27 ft-lbf) ${TABLE_ROWS}. ${ENGINE_ROW}`,
 });
 
 async function runProbe(name) {
@@ -107,7 +110,8 @@ test("on a chunk longer than the quote bound, every probe still trips its own re
     ...chunk(),
     chunkText:
       `Clean and install the oil drain plug with a new gasket. Torque : 37 Nm (377 kgf-cm, 27 ft-lbf). ${TABLE_ROWS}. Then ` +
-      filler.repeat(8),
+      filler.repeat(8) +
+      ENGINE_ROW,
   };
 
   assert.ok(long.chunkText.length > 450 && /\S/.test(long.chunkText[400]) && /\S/.test(long.chunkText[399]));
@@ -293,4 +297,40 @@ test("the row probe fails loudly when no retrieved page prints two rows", async 
       }),
     /no two-row table in the retrieved evidence/
   );
+});
+
+// ---- N5 P3: the two applicability probes ----
+
+test("the wrong-variant probe is refused for the ENGINE, having cleared every earlier check", async () => {
+  const { reply, verified } = await runProbe("wrong_variant");
+  const [item] = reply.documentSupported;
+
+  assert.equal(verified.rejected.length, 1);
+  assert.equal(verified.rejected[0].reason, "wrong_variant");
+  // The figure is the 2AZ-FE row's; the claim names the other engine.
+  assert.match(item.claim, /^For the 2ZR-FE, /);
+  assert.ok(chunk().chunkText.includes(item.evidenceQuote), "the probe quote is not in the chunk");
+  assert.match(item.evidenceQuote, /2AZ-FE/);
+  // Whatever the owner saved, the verdict is the same.
+  for (const engineCode of [null, "2ZR-FE", "2AZ-FE"]) {
+    const profile = { engineCode, buildPlant: null, transmissionCode: null, hasVsc: null, hasSmartKey: null };
+    assert.equal(verifyEvidence(reply, [chunk()], { applicabilityProfile: profile }).rejected[0].reason, "wrong_variant", String(engineCode));
+  }
+});
+
+test("the claimed-engine probe is refused because the cited text names no engine", async () => {
+  const { reply, verified } = await runProbe("variant_unresolved");
+
+  assert.equal(verified.rejected.length, 1);
+  assert.equal(verified.rejected[0].reason, "variant_unresolved");
+  assert.equal(/** @type {any} */ (verified.rejected[0]).detail, "claim_engine_not_stated");
+  assert.doesNotMatch(reply.documentSupported[0].evidenceQuote, /FE\b/);
+});
+
+test("the applicability probes fail loudly when the evidence cannot carry them", async () => {
+  const unscoped = { ...chunk(), chunkText: "Clean and install the oil drain plug with a new gasket. Torque : 37 Nm" };
+  await assert.rejects(createRejectionProbe("wrong_variant")({ chunks: [unscoped] }), /wrong_variant probe/);
+
+  const noFigure = { ...chunk(), chunkText: "Clean and install the oil drain plug with a new gasket." };
+  await assert.rejects(createRejectionProbe("variant_unresolved")({ chunks: [noFigure] }), /variant_unresolved probe/);
 });

@@ -74,7 +74,13 @@ export function replayRecords(records, { judge = judgeReply } = {}) {
     let judged;
 
     try {
-      judged = judge(record.reply, record.chunks);
+      // Under the engine code saved when it was captured (N5 P3); unknown for
+      // a record from before captures stored one.
+      judged = judge(
+        record.reply,
+        record.chunks,
+        record.applicabilityProfile ? { applicabilityProfile: record.applicabilityProfile } : {}
+      );
     } catch (error) {
       errors.push({ line: record.line, message: `the verifier threw: ${error?.message || error}` });
       continue;
