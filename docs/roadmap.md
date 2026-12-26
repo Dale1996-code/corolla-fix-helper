@@ -5,7 +5,8 @@
 >
 > - **Covers:** August 2026 → August 2027
 > - **Last reconciled:** 26 December 2026, against `main` at `8d1ae28` (PR #217), every merged PR
->   since `cf6acf6` (#188–#217), and the one open PR, #210. Section 0 is the plan of record;
+>   since `cf6acf6` (#188–#217), and the one open PR, #210; **N4-CC** updated the same day by
+>   PR #219. Section 0 is the plan of record;
 >   sections 1–8 are the detail and history behind it.
 > - **Supersedes:** [`docs/archive/roadmap-v1.md`](archive/roadmap-v1.md) and the strategy review in [`docs/archive/strategy-review-2026-08.pdf`](archive/strategy-review-2026-08.pdf)
 
@@ -43,7 +44,7 @@ The app is local-only, so "deployment" means **Running**. Google Cloud deploymen
 - 27 PRs from #188 to #217 are merged into `main`, the last four on 2026-12-25: #215 (N4-U9), #212 (development principles), #216 (PL-1), and #217 (PL-3). #191 merged into its base branch, not `main`, and its work reached `main` through #193. #210 is the only open PR.
 - CI passed on `main` for all four of those merges. The last full local gate is the one #217 reports: server 2,934 pass, **0 fail**, 33 `todo`, 2 skipped; client 553 pass; build and smoke pass. It was not re-run for this reconciliation, and `backup:drill` last ran locally on 2026-12-11 (passed); CI runs it on every PR.
 - The answer-eval suite has **47 cases, 14 of them verified** (`VERIFIED_IDS` in `server/test/answerQualityCases.test.js`).
-- `RERANK_ENABLED` and `ASK_EVIDENCE_CONTRACT` are both still in the code (N6 not started). No browser view of document health exists (N8 slice 1 only). No bulk re-chunk/re-embed command exists (M3 not started). No test pins compound claims (N4-CC).
+- `RERANK_ENABLED` and `ASK_EVIDENCE_CONTRACT` are both still in the code (N6 not started). No browser view of document health exists (N8 slice 1 only). No bulk re-chunk/re-embed command exists (M3 not started). No test pinned compound claims (N4-CC) at that commit; PR #219 adds them.
 - Symptom sentences becoming tasks (PL-2) is pinned by the five `F3-phantom-task` rows in `server/test/plannerL0Pins.test.js`. Four kinds of planner task-subject row stay `todo` by owner decision: reversed wording, synonyms, heading punctuation, and tool/part requirements (`server/test/repairPlanEvidenceContract.test.js`).
 
 **Confirmed by read-only checks of the live library** (its database file is byte-identical on 2026-12-11 and 2026-12-26, so the earlier checks still hold):
@@ -84,7 +85,7 @@ future expansion. "Paid" means a provider call that needs the owner's approval i
 
 | ID | Item | Pri | Safety impact | User impact | Depends on | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| N4-CC | Verify compound claims one specification at a time | P0 | High: a second specification rides through on the numeric check alone | A few correct multi-spec claims split or refused | None. Land it before #210 is rebased (same module) | **Next.** Not started; no test pins it |
+| N4-CC | Verify compound claims one specification at a time | P0 | High: a second specification rides through on the numeric check alone | A few correct multi-spec claims split or refused | None. Land it before #210 is rebased (same module) | **Done** (PR #219): every part given a figure is checked |
 | PL-2 | Planner: symptom-inferred tasks become suggested diagnostic actions | P1 | Medium: they currently become tasks, some safety-critical | Plans stop inventing repair requirements | None (PL-1 is merged) | Started, uncommitted; five `todo` rows pinned (spec D7) |
 | N5-P3 | Ask refuses another engine's figure | P1 | High: other-engine figures verify today (partly reduced by the Track 1 archive) | Engine-scoped specs refused until 2ZR-FE is saved | Codex `scope-v3` design review; N4-CC lands first; OPS-2 | PR #210 open: conflicts in four files, four merge blockers |
 | OPS-2 | Save the 2ZR-FE engine code (and known variant details) in Settings | P1 | Without it, #210 refuses every engine-scoped spec (1,346 on the copy) | Settings edit by the owner | Needed the moment N5-P3 merges | Not done |
@@ -118,7 +119,7 @@ future expansion. "Paid" means a provider call that needs the owner's approval i
 
 #### Acceptance criteria and the evidence to mark each item done
 
-- **N4-CC.** A claim that states two or more specifications is accepted only if each one passes every check on its own (number, unit, subject, row, condition); otherwise the claim is refused or split, never shown as verified as a whole. *Evidence:* `todo`-first oracle rows covering two-spec claims with one wrong subject, one wrong figure, and both correct; `eval:replay` on the newest capture; no change to single-spec verdicts in the oracle.
+- **N4-CC.** A claim that states two or more specifications is accepted only if each one passes every check on its own (number, unit, subject, row, condition); otherwise the claim is refused or split, never shown as verified as a whole. *Evidence:* `todo`-first oracle rows covering two-spec claims with one wrong subject, one wrong figure, and both correct; `eval:replay` on the newest capture; no change to single-spec verdicts in the oracle. **Done in PR #219** as "check every named part" (owner decision, 2026-12-26); a wrong part or figure refuses the whole claim. Two parts correctly paired with two rows are refused, not split. *Remaining limits, pinned as `todo`:* a second part with no figure of its own, and one part stated twice with its condition dropped the second time.
 - **PL-2.** A task derived from a symptom or context sentence is labelled a suggested diagnostic action. It never counts as a confirmed repair requirement, and never blocks or raises readiness as one. *Evidence:* the five `F3-phantom-task` rows (spec D7) pass; the five measured briefs replayed.
 - **N5-P3.** The four Codex merge blockers and five design-doc residual risks are each fixed or ruled by the owner in writing; the branch is rebased onto `main` with no conflicts; the owner either accepts enforcing directly (#210 replaced the shadow phase with an offline measurement) or a shadow step runs first; OPS-2 is done before or with the merge. *Evidence:* the `N5-AP-*` oracle rows green, a free offline measurement on a library copy, the verified eval set still 14/14 at the next approved `eval:answers`, and the PR merged.
 - **N5-BF.** Run with the app stopped, after a backup made since the last library change, at the tagger version on `main`. *Evidence:* a read-only dry run afterwards reporting 0 chunks to tag, with embeddings unchanged.
@@ -137,7 +138,7 @@ future expansion. "Paid" means a provider call that needs the owner's approval i
 
 Dependency-aware, highest risk first. Items on the same step can run in parallel only where noted.
 
-1. **N4-CC** (Ask verifier, free and offline): the last open P0. **PL-2** (planner, different files) is already started and can finish in parallel.
+1. **N4-CC** (Ask verifier, free and offline): done in PR #219. **PL-2** (planner, different files) is already started and can finish in parallel.
 2. **N5-P3 design review → revise #210.** The independent review of the `scope-v3` proposal, then rebase onto `main` once N4-CC has landed (to avoid resolving the verifier conflicts twice), fix the blockers, OPS-2, merge. Then **N5-BF** at the shipped tagger version.
 3. **N10-T**, one approved track at a time. Nothing blocks it but approval, and it can overlap with steps 1 and 2.
 4. **EV-1** (paid, approval), then **N6-R** (paid, approval) on the same cleaned library.
@@ -157,7 +158,7 @@ Recorded 11 December 2026:
 3. **Reranker.** Measure its contribution (N6-R) before recommending keeping or deleting it.
 4. **Google Cloud.** Deferred until a demonstrated requirement exists; `docs/gcp-deployment.md` is marked dormant.
 5. **N5 backfill.** Verify whether it was applied (done above: it was not). The live library is not changed without separate authorization.
-6. **Compound claims.** Verified one specification at a time; the whole claim is verified only if every specification in it is (N4-CC).
+6. **Compound claims.** The whole claim is verified only if every part it gives a figure to is named with that figure (N4-CC, done in PR #219).
 7. **N4-U9.** Fail closed where a table row's attribution cannot be established reliably; measure the impact before choosing the permanent approach (settled by decision 12).
 8. **Planner status.** Distinguish verified individual facts from a complete, actionable repair procedure (PL-1; detail in decision 13).
 9. **Symptom-inferred tasks.** Treated as suggested diagnostic actions, not confirmed repair requirements (PL-2; settles spec decision D7's direction).
@@ -176,14 +177,14 @@ Recorded 25 December 2026:
 | # | Risk | Severity | State | Mitigation / owner |
 | --- | --- | --- | --- | --- |
 | R1 | A torque in an unplaceable table row verifies under another column's unit (N4-U9) | Safety, high | **Closed** (#215) for multi-unit headers. Numbers printed before the header, and header units separated by words or commas, are judged as before | Re-check at EV-1 |
-| R2 | The second specification in a compound claim is not checked against its own subject (N4-CC) | Safety, high | Open, not pinned | N4-CC |
+| R2 | The second specification in a compound claim is not checked against its own subject (N4-CC) | Safety, high | Closed by PR #219; two narrow limits stay pinned as `todo` | N4-CC |
 | R3 | A plan reads `verified`/`ready` with most of its procedure missing (PL-1) | Safety, high | **Closed** (#216) | — |
 | R4 | An off-task figure covers a planner task | Safety, high | **Closed** for figures with a unit (#217). Open: a figure filed as a tool or part requirement is not matched to its task (`todo` row, owner decision) | Not tried with a live model; N9-6a |
 | R5 | Another engine's figure verifies in Ask | Safety, high | Open; reduced by the Track 1 archive (184 documents) | N5-P3 |
 | R6 | The only confirmed backup may be on the same computer as the library | Data integrity | Reduced: a verified backup exists (0.2); an off-computer copy is not confirmed | Owner: copy it to another drive |
 | R7 | Merging #210 with no engine code saved refuses every engine-scoped spec | Usability cliff | Open | OPS-2 with the merge |
 | R8 | A backfill run now (`scope-v1`) would be superseded by #210's `scope-v2` (or a `scope-v3`) and ignored | Wasted live write | Open | Run N5-BF only after N5-P3 |
-| R9 | #210 conflicts with `main` in `CLAUDE.md`, the iteration log, `aiAnswerService.js`, and `evidenceOracle.js`, and N4-CC will touch the same verifier | Delivery | Open; grew from two files to four with #212 and #215 | Sequence step 2 |
+| R9 | #210 conflicts with `main` in `CLAUDE.md`, the iteration log, `aiAnswerService.js`, and `evidenceOracle.js`, and N4-CC (PR #219) also changes the verifier | Delivery | Open; grew from two files to four with #212 and #215 | Sequence step 2 |
 | R10 | T4 defeat-gate boundaries: a defeat clause naming the system only by pronoun, defeat credited to someone else, and two over-refusals | Safety, medium | Accepted known boundary, no item | Owner decision needed to schedule (0.8) |
 | R11 | Only 14 of 47 answer-eval cases are verified, so many changes cannot be judged | Reliability | Open | N1, EV-1 |
 | R12 | #214's remaining check-then-act windows when other programs work in the backup folders | Data integrity, low | Documented in `docs/backup-restore.md` | Accept |
@@ -215,7 +216,7 @@ second a pinned safety gap that had no roadmap entry.
 
 - **Corrected:** the "Last reviewed" line; §2's reference to "two exceptions noted below" that never appeared; N1's stale "13 of 43" count; M2's "with N1 done" (N1 is in progress); the audit table listing Stage 7 as not delivered; N2.5's note that N3 is next (N3 is done); N9's "spot-check is open" (#200 recorded it); N10's "once this work is merged" (#214 merged).
 - **Merged:** audit Stage 8 (performance) into PERF-1 with N7's two open budgets.
-- **Renamed in effect:** N4 is no longer "two named gaps"; its open work is N4-U9 and N4-CC.
+- **Renamed in effect:** N4 is no longer "two named gaps"; its last work was N4-U9 and N4-CC, both done.
 - **Reclassified:** M4 (typecheck strictness) is a standing rule (§7), not a roadmap item.
 - **Decided:** §6 questions 2, 3, 4, 6, and 9 (see 0.6).
 - **Kept as history, not plan:** §3 (how this roadmap differed from the August 2026 review) and the done items' records (N0, N2, N2.5, N3, N7, the audit table).
@@ -252,7 +253,8 @@ state a plan imagined.
   engine speed, and temperature. For the claim shapes the parser recognizes, a matching
   number cannot certify a component the quote does not name — which is narrower than
   proving the number belongs to that component when one quote names several parts.
-  Unparsed claim shapes and compound claims are outside even that, and the Repair Planner
+  A claim giving figures to several parts has each part checked (N4-CC, December 2026).
+  Unparsed claim shapes are outside even that, and the Repair Planner
   does not use this guard: it has its own, task-based check (see below).
 - Backups snapshot a live database correctly, restore validates and rolls back, and a drill
   proves the round trip. `npm run backup` writes an archive to a folder you choose,
@@ -334,12 +336,12 @@ state a plan imagined.
   before a flowchart branch label ("GO TO STEP 10 A") still reads as a current. In the other
   direction, `mV` and `V`, `kΩ` and `Ω`, and `mA` and `A` are never converted into each
   other, so a claim restating its quote in the other unit is rejected rather than accepted.
-- **Compound claims get one subject.** The subject guard derives a single part name per
-  claim, so a claim stating two specifications — "the drain plug torque is 37 Nm and the
-  battery voltage is 12.6 volts" — has only one component compared with its quote; the
-  other rides through on the numeric check alone. This predates N4 (PR #122's guard behaves
-  identically) and was surfaced by the N4 review. The evidence contract asks the model for
-  atomic claims, but nothing enforces it. Deciding this is the one thing left in N4.
+- **A second part with no figure of its own is not checked.** Every part a claim gives a
+  figure to must be named in the quote (N4-CC, December 2026). Words that add a part or an
+  action without a figure — "…, the same as the filter cap", "… and replace the gasket" —
+  still ride along with a verified claim. In the other direction, a claim correctly pairing
+  two parts with two different table rows is refused, because one row must print every
+  figure of a claim; the evidence contract asks the model for atomic claims.
 - **A converted or rounded figure is refused, even when it is right.** Since Stage 2 of
   the 2026-10-18 audit (owner decision D1), every claimed number must be printed in its
   quote in the same unit; the `max(0.51 absolute, 2% relative)` tolerance and all unit
@@ -435,7 +437,7 @@ this alone.
 | N2 | Repair the eval suite's own defects | **Done** | Reduces |
 | N2.5 | Enforce T4 safety-system defeat refusal | **Done** | Slight increase (one leaf module) |
 | N3 | Repair history and maintenance records | **Done** | Increase (two migrations, one page) |
-| N4 | Evidence verifier: remaining gap (compound claims, N4-CC) | **P0** — in progress | Slight increase |
+| N4 | Evidence verifier (last gap: compound claims, N4-CC) | **Done**, with the limits listed under N4 | Slight increase |
 | N5 | Applicability: say which variant a spec belongs to | **P1** — in progress (P0–P2 built; P2's backfill **not applied** to the live library; P3 is PR #210, open and conflicting) | Slight increase |
 | N6 | Retire dormant flags and the legacy Ask path | Medium | **Reduces** |
 | N7 | Stop the four pages downloading the whole library | **Done**; its two unset budgets (response time, import throughput) moved to PERF-1 (section 0.4) | Slight increase |
@@ -634,7 +636,7 @@ organizational state and deliberately does not record a repair.
 cost tracking, maintenance reminders, service intervals, dashboard history widgets, and a
 vehicle-level current odometer.
 
-**N4 — Close the two named evidence gaps. In progress.**
+**N4 — Close the two named evidence gaps. Done, December 2026.**
 *Problem it solves:* electrical and rpm/temperature specifications (volts, ohms, rpm,
 degrees) still pass on a numeric match alone, with no check that the number belongs to the
 component being asked about. Extend the existing subject machinery to those families the
@@ -752,7 +754,7 @@ the owner's library: of 1,884 claims on 183 real quotes, wrong-unit accepts went
 correct claim was newly rejected, and 37,686 planner fragments were unchanged (see the
 [iteration log](evals/ask-rag-iteration-log.md)). It does not measure how often a model writes such
 a claim: no Ask capture was replayed.
-*Remaining before N4 is done:* compound claims, which needs its own reviewed change.
+*Remaining before N4 is done:* nothing; compound claims (**N4-CC**, below) was the last item.
 
 - **N4-U9 — rows the unit-column reader cannot place (safety-relevant): done, December 2026.** Where a row prints fewer or more numbers than its header has units, two rows run
   together with no label, a range or tolerance touches the row, the whole header is printed twice, or the
@@ -762,8 +764,13 @@ a claim: no Ask capture was replayed.
   (see the [iteration log](evals/ask-rag-iteration-log.md)). 26 of the 75 are on two active specification
   pages whose header repeats each unit side by side; that layout is now read (owner decision, 2026-12-25;
   three or more different units only), which recovered all 26 with no wrong claim accepted.
-- **Compound claims** — one decision: multi-specification claims, where one subject is derived per
-  claim (described in the known limitations above).
+- **N4-CC — compound claims (safety-relevant): done, December 2026.** The subject check read one part per
+  claim, so a second part leaning on the same printed row — its second unit, a repeated figure, a range end,
+  a second tightening step — verified without being in the quote. Every part given a figure must now be named
+  there (owner decision, 2026-12-26: check every part, rather than refuse all two-part claims or split them).
+  It only adds rejections. On 40 invented cases, wrong claims accepted went 17 → 3 and correct claims refused
+  stayed at 2; none of 137 accepted claims in six saved Ask captures changed (see the
+  [iteration log](evals/ask-rag-iteration-log.md)). The 3 are parts with no figure of their own.
 *What it still does not cover:* claim shapes with no parsable head noun keep the numeric
 check alone, as before.
 
