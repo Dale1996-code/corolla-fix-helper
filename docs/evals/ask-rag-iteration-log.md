@@ -5817,4 +5817,7 @@ another engine's):
 | 200 cases, written after it | not run | 2 |
 
 None of the four accepted another engine's text; each is an owner label read as confirmation on a page
-naming no other engine. Real-library cost: see the entry added when the offline comparison is run.
+naming no other engine. An independent review of the result then found three layouts the rule missed, all reading `applies` for
+2AZ-FE text: labels printed after their figures in a run of rows, a "(for 2AZ-FE)" on a figure under a
+2ZR-FE title, and a passing "(2ZR-FE)" near a breadcrumb read as an article title. Each is now a
+failing-first test ("review B1" to "B3"); the counts above are after that fix. Real-library cost: see the entry added when the offline comparison is run.

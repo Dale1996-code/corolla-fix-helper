@@ -157,3 +157,84 @@ test("text that names no engine is still accepted with the caution", () => {
     assert.equal(judge(chunk), "not_stated", chunk);
   }
 });
+
+// ---- Independent review of 2026-12-26 ----
+
+const REVIEW_QUOTE_OTHER = [
+  // B1: labels printed AFTER their figures, one row after another.
+  "Tightening torque. Oil drain plug 37 N*m 2ZR-FE Oil drain plug 40 N*m 2AZ-FE Oil filter 25 N*m",
+  "Tightening torque. Oil drain plug 37 N*m (27 ft.*lbf) 2ZR-FE Oil drain plug 40 N*m (30 ft.*lbf) 2AZ-FE Oil filter 25 N*m",
+  "Tightening torque. Oil drain plug 37 N*m (for 2ZR-FE) Oil drain plug 40 N*m (for 2AZ-FE) Oil filter 25 N*m",
+  // B2: the owner's title does not outrank a label on the figure itself.
+  "<2ZR-FE> Use a new gasket. Oil drain plug 40 N*m (for 2AZ-FE) Check for leaks.",
+  "Vehicle > Engine > Oil > Replacement (2ZR-FE) NOTICE: Use care. Torque: Oil drain plug 37 N*m (for 2ZR-FE) Oil drain plug 40 N*m (for 2AZ-FE) HINT: wipe.",
+  "<2ZR-FE> Torque. Oil drain plug 40 N*m for 2AZ-FE vehicles.",
+  "Torque. Oil drain plug 40 N*m (for 2AZ-FE) HINT: wipe.",
+  "Torque. Oil drain plug 40 N*m {408 kgf*cm, 30 ft.*lbf} (for 2AZ-FE).",
+  "Torque. Oil drain plug 40 N*m, 30 ft.*lbf (for 2AZ-FE).",
+  "Torque. Oil drain plug 40 N*m (for 2AZ-FE with oil cooler).",
+  // B3: a code in running text near a breadcrumb or in angle brackets is no title.
+  "Vehicle > Engine > Lubrication > Specifications 2AZ-FE engine: Use the same tool (2ZR-FE). Oil drain plug 40 N*m.",
+  "Vehicle > Engine > Oil INSTALL PLUG (for 2AZ-FE) Tool is shared (2ZR-FE). Oil drain plug 40 N*m.",
+  "Torque. 2AZ-FE engine: Refer to the drawing <See 2ZR-FE> first. Oil drain plug 40 N*m.",
+  // An unnumbered heading covers the numbered steps under it.
+  "LUBRICATION SYSTEM (for 2AZ-FE) 1. REMOVE OIL PAN Drain the oil. 2. INSTALL OIL PAN Oil drain plug 40 N*m.",
+  // The code without its "-FE".
+  "Torque. 2ZR-FE: Oil drain plug 37 N*m 2AZ: Oil drain plug 40 N*m",
+  "<2ZR-FE> Clean. <2AZ\u00adFE> Oil drain plug 40 N*m.",
+];
+
+test("review B1-B3: text the page prints for the 2AZ-FE is refused whatever owner label is nearby", () => {
+  for (const chunk of REVIEW_QUOTE_OTHER) {
+    refused(judge(chunk), chunk);
+  }
+  refused(judge(REVIEW_QUOTE_OTHER[0], { claim: "For the 2ZR-FE, the oil drain plug torque is 40 N*m." }));
+  refused(
+    judge("Tightening torque. Oil drain plug 40 N*m 2AZ-FE Oil drain plug 37 N*m 2ZR-FE Oil filter 25 N*m", {
+      quote: "Oil drain plug 37 N*m",
+      claim: "The oil drain plug torque is 37 N*m.",
+      engineCode: "2AZ-FE",
+    })
+  );
+  refused(
+    judge("<2ZR-FE> Checks. Piston clearance 0.08 in. (for 2AZ-FE).", {
+      quote: "Piston clearance 0.08 in.",
+      claim: "The piston clearance is 0.08 in.",
+    })
+  );
+  refused(
+    judge(`${FIGURE.quote} (for 2AZ-FE) Next wipe.`, {
+      scopeAtStart: JSON.stringify({ engine: { value: "2ZR-FE", exclude: false, kind: "article_title" }, plant: null }),
+      scopeVersion: "scope-v2",
+    })
+  );
+});
+
+test("review B2: an instruction labelled at its end for the 2AZ-FE is refused, quoted with the label or without", () => {
+  const chunk = "<2ZR-FE> Assembly. Apply seal packing to the bearing cap (for 2AZ-FE). Then wait.";
+  const claim = "Apply seal packing to the bearing cap.";
+  refused(judge(chunk, { quote: "Apply seal packing to the bearing cap", claim }));
+  refused(judge(chunk, { quote: "Apply seal packing to the bearing cap (for 2AZ-FE)", claim }));
+});
+
+test("review B3: running text near a breadcrumb is not a title that confirms", () => {
+  for (const chunk of [
+    "Vehicle > Engine > Lubrication > Specifications Use the same tool (2ZR-FE). Oil drain plug 40 N*m.",
+    "Torque. See drawing <See 2ZR-FE> first. Oil drain plug 40 N*m.",
+  ]) {
+    assert.notEqual(judge(chunk), "applies", chunk);
+  }
+});
+
+test("a claim naming another engine by its short code is compared too", () => {
+  refused(judge(`Clean up. ${STEP.quote}.`, { quote: STEP.quote, claim: "On the 2AZ engine, install the cover plate securely." }));
+});
+
+test("review: a 'For 2ZR-FE:' or bulleted row beside a 2AZ-FE one is the owner's", () => {
+  for (const chunk of [
+    "Torque. For 2AZ-FE: Oil drain plug 45 N*m. For 2ZR-FE: Oil drain plug 40 N*m.",
+    "Torque. - 2AZ-FE: Oil drain plug 45 N*m - 2ZR-FE: Oil drain plug 40 N*m",
+  ]) {
+    assert.equal(judge(chunk), "applies", chunk);
+  }
+});

@@ -96,6 +96,13 @@ test("an inherited title carries through the chunk; an inherited legend never en
   const text = "Bolt 25 N*m. 3. INSTALL COVER Bolt 30 N*m";
   assert.deepEqual(scopeAt(scopeSegmentsForChunk(text, title), at(text, "30")).engine, title.engine);
 
+  // Printed straight after the 25, the same label may be the 25's own, so
+  // neither figure is confirmed (independent review, 2026-12-26).
+  const unclear = "Bolt 25 N*m (for 2AZ-FE) Bolt 30 N*m";
+  for (const figure of ["25", "30"]) {
+    assert.equal(judgeFigure({ chunkText: unclear, figure, entry: title }).reason, "wrong_variant", figure);
+  }
+
   const legend = { engine: { unresolved: true, kind: "legend" }, plant: null };
   const segments = scopeSegmentsForChunk("Vehicle > Engine > Other Article Bolt 25 N*m", legend);
   assert.deepEqual(scopeAt(segments, 40).engine, { unresolved: true, kind: "legend" });
@@ -199,7 +206,7 @@ test("the stored entry scope decides for a chunk that prints no marker of its ow
 
 test("conflicting scope: the marker nearest the figure decides, and an inherited legend refuses", () => {
   // The chunk sits in a 2ZR-FE article but the figure is in a 2AZ-FE block.
-  const chunkText = "Bolt 25 N*m (for 2AZ-FE) Bolt 30 N*m";
+  const chunkText = "Bolt 25 N*m. Bracket (for 2AZ-FE) Bolt 30 N*m";
   const title = { engine: { value: "2ZR-FE", exclude: false, kind: "article_title" }, plant: null };
   assert.equal(judgeFigure({ chunkText, figure: "25", entry: title }).verdict, "applies");
   assert.equal(judgeFigure({ chunkText, figure: "30", entry: title }).reason, "wrong_variant");

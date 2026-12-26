@@ -770,16 +770,20 @@ only with `applies`, `excludedEngine` only with `not_stated`, and each is `null`
 
 **The cautious reading** (owner's rule, 2026-12-26). The tagger's verdict is then tightened by a
 second reading of the same labels, which can refuse or downgrade but never accept. Another
-engine's title holds until the next title or article; its label or mention, until a numbered
-step, a title, or a printed heading closing in "(for 2ZR-FE)"; a label closed right after a figure
-("40 N·m (for 2AZ-FE).") names that figure's engine. The owner's engine counts only when named by a
-title, such a heading, or a row label after a sentence, cell, or figure — and a row label, or any
-other "(for 2ZR-FE)", speaks only for its own sentence. "Not for", "does not apply to", "except",
+engine's title holds until the next title or article; an unnumbered heading ("LUBRICATION SYSTEM
+(for 2AZ-FE)"), through its numbered steps; any other label or mention, until a numbered step, a
+title, or a printed heading closing in "(for 2ZR-FE)". A label right after a figure or instruction
+("40 N·m (for 2AZ-FE)") names its engine, and where a sentence prints labels after its figures
+("37 N·m 2ZR-FE Oil drain plug 40 N·m 2AZ-FE") each figure takes the label that follows it. The
+owner's engine counts only when named by a title that reads as one, such a heading, or a row label
+after a sentence, cell, or figure — and a row label, or any other "(for 2ZR-FE)", speaks only for
+its own sentence. A shortened code ("2AZ:") counts against a claim, never for one. "Not for", "does not apply to", "except",
 and the like rule the named engine out. So "2AZ-FE engine: Use the same tool (2ZR-FE). Oil drain
 plug 40 N·m" is refused, and the same words with no 2AZ-FE label read `not_stated`. A label at the
 very start of a chunk, or an owner row or block stored as the chunk's entry scope, is not a
 confirmation, because an "Except" may have been cut off. Cost: a correct owner's figure is refused
-when it sits a sentence or more after its row label in another engine's section.
+when it sits a sentence or more after its row label in another engine's section, and so is an
+unmarked figure in the sentence after "… (for 2AZ-FE)."
 
 The server-side `detail` (not in the response) says which: `other_engine`,
 `other_engine_in_force` (the cautious reading), `claim_engine_contradicted`, `scope_unresolved`, `owner_engine_unknown`,
@@ -794,7 +798,7 @@ says what the page prints, not that a claim is right for the car.
 `not_stated`; a chunk saved before migration 008 and never backfilled, or stored under an older
 tagger version, is read on its own and cannot see a block or title that began before it; a block
 continued over a page break, an engine named in a heading without parentheses past the next
-numbered step, a label printed after its figure but not closed by punctuation, and "(2.4L)"/"(1.8L)" size labels all
+numbered step, rows labelled only "Others:", and "(2.4L)"/"(1.8L)" size labels all
 read `not_stated` and are accepted, as before P3 — and the Ask page now says so beside each
 such claim ("Engine: the cited text does not say which engine this is for. Check that the page
 covers your engine."), as it says "gives this for the 2ZR-FE" beside an `applies` claim and
