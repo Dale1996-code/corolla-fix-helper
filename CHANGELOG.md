@@ -1,14 +1,98 @@
 # Changelog
 
+Entries list pull requests merged into `main`, grouped by the week (Monday to Sunday) of the
+merge. Merging is not the same as being applied to the owner's live library or being validated on
+it; where a change acts on data, the roadmap's "Plan of record" section says which of those has
+happened.
+
+## Week of 2026-12-21
+
+### Highlights
+
+- Ask refuses a table number it cannot tie to a unit. Under a header of several units (`N*m kgf*cm ft.*lbf`), a number in a row that cannot be matched to the columns now verifies in no unit; before, it could verify in another column's (N4-U9). On a copy of the library, 334 table claims were newly refused, 259 wrong and 75 correct. A header that repeats each of three or more units side by side is read instead, which recovers 26 of the 75 ([PR #215](https://github.com/Dale1996-code/corolla-fix-helper/pull/215)).
+- The Repair Planner no longer calls a plan verified or Ready because the few facts it holds check out (PL-1). `evidenceStatus: "verified"` is renamed `facts_verified` (**API change**), every completed plan and saved checklist says the procedure is not confirmed complete (`procedureCompleteness: "not_confirmed"`), and no plan reaches `ready` ([PR #216](https://github.com/Dale1996-code/corolla-fix-helper/pull/216)).
+- A planner figure must match its task under every statement kind, and a repair task's evidence must name its part, so "Engine coolant capacity" no longer covers "Change the engine oil" (PL-3). A neighbouring part's honest figure now needs a quote that also names the task's part ([PR #217](https://github.com/Dale1996-code/corolla-fix-helper/pull/217)).
+- Development principles for Claude and Codex are in `AGENTS.md` and `CLAUDE.md` ([PR #212](https://github.com/Dale1996-code/corolla-fix-helper/pull/212)).
+- The three rules above were measured offline only; no paid model run was made.
+
+### Key PR Links
+
+- [PR #217: fix(planner): a figure must match its task under every statement kind (PL-3)](https://github.com/Dale1996-code/corolla-fix-helper/pull/217)
+- [PR #216: feat(planner): separate verified facts from a complete procedure (PL-1)](https://github.com/Dale1996-code/corolla-fix-helper/pull/216)
+- [PR #215: fix(ask): refuse table numbers whose unit column cannot be placed (N4-U9)](https://github.com/Dale1996-code/corolla-fix-helper/pull/215)
+- [PR #212: docs: establish development principles for Claude and Codex](https://github.com/Dale1996-code/corolla-fix-helper/pull/212)
+
+## Week of 2026-12-07
+
+### Highlights
+
+- Backups and restores no longer use any system `tar`. Windows' `tar.exe` crashed on file names it could not convert to the ANSI code page (four uploaded PDFs carry "❗️"), so no backup of the real library had ever succeeded. `server/src/services/backupArchive.js` now writes and reads a standard pax `.tar.gz` with UTF-8 names itself, the manifest lists every file's SHA-256 and the documents whose PDF was already missing, extraction follows a strict allow-list, and the test restore and restore run this version's startup steps on a throwaway copy of the database before trusting it. A backup's `database/` folder must now hold exactly one file (an older defect could install a backup without the rows in its `-wal`). One restore runs at a time (`<DATABASE_FILE>.restore-lock`). The backup drill now uses emoji, em-dash, Cyrillic/CJK, and long file names ([PR #214](https://github.com/Dale1996-code/corolla-fix-helper/pull/214)).
+- PDF and image downloads send an ASCII-only `Content-Disposition` with an RFC 8187 `filename*`, so the five documents whose names hold characters outside Latin-1 open instead of answering 500. Uploads read file names as UTF-8 (`defParamCharset`), and document downloads always send `Content-Type: application/pdf` with `nosniff` ([PR #214](https://github.com/Dale1996-code/corolla-fix-helper/pull/214)).
+- Validated on an isolated copy of the real library (recorded in the roadmap's N10 entry). A backup of the live library made on 2026-12-11 was re-tested on 2026-12-26 and matches it.
+
+### Key PR Links
+
+- [PR #214: fix(backup): in-repo pax tar.gz backups, verified restore, and UTF-8 PDF download names](https://github.com/Dale1996-code/corolla-fix-helper/pull/214)
+
+## Week of 2026-11-30
+
+### Highlights
+
+- Soft archive (roadmap N10): `documents.archived_at` takes a document out of Ask, the planner, procedure suggestions, keyword search, pickers, the Documents list, and the dashboard through one predicate, without deleting or rewriting anything, and restore is exact. `npm run library:archive` validates the whole request before opening the database, dry-runs read-only by default, writes one journalled transaction per run (migrations 009 and 010), and prints the exact Undo. Ask, the planner, and suggestions discard a result if a source they used was archived, restored, or deleted during the request ([PR #211](https://github.com/Dale1996-code/corolla-fix-helper/pull/211)). The Documents-page interface is deferred by owner decision.
+- The roadmap records N10 Stage 1 (138 visually verified duplicates archived on the live library on 2026-12-02) and two defects found doing it: the Windows `tar` crash and the PDF-download 500, both since fixed by PR #214 ([PR #213](https://github.com/Dale1996-code/corolla-fix-helper/pull/213)).
+
+### Key PR Links
+
+- [PR #213: docs(roadmap): N10 Stage 1 done; record the backup tar and PDF-download defects](https://github.com/Dale1996-code/corolla-fix-helper/pull/213)
+- [PR #211: feat(library): soft-archive documents out of the active library (server + CLI)](https://github.com/Dale1996-code/corolla-fix-helper/pull/211)
+
+## Week of 2026-11-23
+
+### Highlights
+
+- Ask refuses a plain claim for an unmarked figure that the manual follows directly with a comparison against "the maximum", "the minimum", or "the limit": in that layout the printed number is the limit, not the normal value (R3, `row_mismatch` / `qualifier_after_figure`). It only adds rejections ([PR #202](https://github.com/Dale1996-code/corolla-fix-helper/pull/202)).
+- Under a header of several units (`N*m kgf*cm ft.*lbf`), a bare table number now counts only in its own column's unit, so the kgf·cm cell can no longer verify as N·m (N4-U). On a copy of the library, wrong-unit accepts on 183 real quotes went 335 → 0 with no correct claim newly rejected. Rows the reader cannot place were pinned as the `N4-U9` `todo` row, since closed by PR #215 ([PR #209](https://github.com/Dale1996-code/corolla-fix-helper/pull/209)).
+- The planner no longer accepts a drive-belt figure for a "Replace the timing belt" task: a shared word stops counting when the evidence prints it only with a different modifier than the task (`subject_missing`, `numeric_spec` only) ([PR #203](https://github.com/Dale1996-code/corolla-fix-helper/pull/203)). What the task-subject check still cannot see is pinned as `todo` rows, tests and docs only ([PR #206](https://github.com/Dale1996-code/corolla-fix-helper/pull/206)).
+- The `fuel-injector-resistance` answer-eval case also checks its verified claims, built on an invented fixture ([PR #205](https://github.com/Dale1996-code/corolla-fix-helper/pull/205)); the roadmap records it ([PR #208](https://github.com/Dale1996-code/corolla-fix-helper/pull/208)).
+- The owner's manual spot-check of the planner 6-pilot is recorded ([PR #200](https://github.com/Dale1996-code/corolla-fix-helper/pull/200)), and the planner eval spec header says which phases have shipped ([PR #201](https://github.com/Dale1996-code/corolla-fix-helper/pull/201)).
+- Maintenance: `docs/evals/*.md` check out with LF on every platform, which fixed a Windows-only report-test failure ([PR #204](https://github.com/Dale1996-code/corolla-fix-helper/pull/204)); body-parser, multer, qs, minimatch, and Vitest advisories patched inside their current major lines, `npm audit` 0 in root, server, and client ([PR #207](https://github.com/Dale1996-code/corolla-fix-helper/pull/207)).
+
+### Key PR Links
+
+- [PR #209: fix(ask): tie a bare table number to its own unit column (N4-U)](https://github.com/Dale1996-code/corolla-fix-helper/pull/209)
+- [PR #208: docs(roadmap): the 1b injector eval check is delivered (#205)](https://github.com/Dale1996-code/corolla-fix-helper/pull/208)
+- [PR #207: fix(deps): patch body-parser, multer, qs, minimatch and Vitest advisories](https://github.com/Dale1996-code/corolla-fix-helper/pull/207)
+- [PR #206: test(planner): pin what the task-subject check still cannot see](https://github.com/Dale1996-code/corolla-fix-helper/pull/206)
+- [PR #205: feat(evals): check the injector case against its verified claims](https://github.com/Dale1996-code/corolla-fix-helper/pull/205)
+- [PR #204: fix(repo): check out docs/evals/*.md with LF on every platform](https://github.com/Dale1996-code/corolla-fix-helper/pull/204)
+- [PR #203: fix(planner): a drive belt no longer grounds a timing-belt spec (roadmap N9)](https://github.com/Dale1996-code/corolla-fix-helper/pull/203)
+- [PR #202: fix(ask): refuse an unmarked figure the manual then compares with its limit (R3)](https://github.com/Dale1996-code/corolla-fix-helper/pull/202)
+- [PR #201: docs(evals): planner eval spec header reflects Phases 1-5 done and the Phase 6 pilot](https://github.com/Dale1996-code/corolla-fix-helper/pull/201)
+- [PR #200: docs(evals): record the owner's 6-pilot spot-check (spec 7.3)](https://github.com/Dale1996-code/corolla-fix-helper/pull/200)
+
 ## Week of 2026-11-16
 
 ### Highlights
 
+- Ask reads a cut quote's header unit in the cited chunk, so a quote that starts below `Torque (N·m):` cannot hide the unit a claim dropped ([PR #188](https://github.com/Dale1996-code/corolla-fix-helper/pull/188)).
+- Repair Planner evaluation (N9), the rest of the tooling: the agent's instruction text is exported so a capture can record which prompt it ran (P-2, [PR #190](https://github.com/Dale1996-code/corolla-fix-helper/pull/190)); a planner capture format and free offline `eval:planner:replay`, which reached `main` through [PR #193](https://github.com/Dale1996-code/corolla-fix-helper/pull/193) because the stacked [PR #191](https://github.com/Dale1996-code/corolla-fix-helper/pull/191) merged into its base branch rather than `main`; a read-only corpus survey ([PR #194](https://github.com/Dale1996-code/corolla-fix-helper/pull/194)); the paid capture tool, a dry run by default with mandatory run and request limits, and the baseline report ([PR #195](https://github.com/Dale1996-code/corolla-fix-helper/pull/195)); 30 owner-confirmed facts for scenarios S1 and S2 (decision D11, [PR #196](https://github.com/Dale1996-code/corolla-fix-helper/pull/196)); a judge that sees a fact split across a heading or a table row ([PR #197](https://github.com/Dale1996-code/corolla-fix-helper/pull/197)).
+- The one-run planner pilot (6-pilot, one S1 run, 11 provider requests, no critical finding) is recorded in the baseline log ([PR #198](https://github.com/Dale1996-code/corolla-fix-helper/pull/198)), and its two tool follow-ups landed: the capture tool works on a checksummed copy and no longer changes the snapshot, and the report names which false-rejection count is claims and which is facts ([PR #199](https://github.com/Dale1996-code/corolla-fix-helper/pull/199)).
+- The roadmap and this changelog were brought up to PR #187 ([PR #189](https://github.com/Dale1996-code/corolla-fix-helper/pull/189)).
 - A figure must keep a unit the manual prints apart from it. A number whose unit sits once in a table header (`Torque (N·m): bolt 37`) or in the next cell (`Bolt | 37 | N·m`) can no longer be restated without that unit: Ask rejects it as `unit_missing`, and the planner rejects a claim covering such a figure but none of its units as `unit_not_stated`. A bare printing of the same number elsewhere ("terminal 1" beside "1 V") no longer excuses a unitless claim ([PR #187](https://github.com/Dale1996-code/corolla-fix-helper/pull/187)).
 - Planner `todo` rows now guard the unit-apart cases, and a ± tolerance cut is pinned ([PR #186](https://github.com/Dale1996-code/corolla-fix-helper/pull/186)).
 
 ### Key PR Links
 
+- [PR #199: Planner eval: capture never changes the snapshot; name the two false-rejection counts](https://github.com/Dale1996-code/corolla-fix-helper/pull/199)
+- [PR #198: docs(evals): record the planner 6-pilot in the baseline log (eval Phase 6)](https://github.com/Dale1996-code/corolla-fix-helper/pull/198)
+- [PR #197: fix(evals): planner judge sees a fact split across a heading or a table row](https://github.com/Dale1996-code/corolla-fix-helper/pull/197)
+- [PR #196: feat(evals): owner-confirmed D11 facts for S1 and S2 (planner eval Phase 4, Stage B)](https://github.com/Dale1996-code/corolla-fix-helper/pull/196)
+- [PR #195: feat(evals): paid planner capture tool and baseline report (eval Phase 5)](https://github.com/Dale1996-code/corolla-fix-helper/pull/195)
+- [PR #194: Planner eval Phase 4, Stage A: read-only corpus survey (S1, S2, S8)](https://github.com/Dale1996-code/corolla-fix-helper/pull/194)
+- [PR #193: feat(evals): planner capture format and offline replay (eval Phase 3), integrated into main](https://github.com/Dale1996-code/corolla-fix-helper/pull/193)
+- [PR #190: refactor(planner): export the agent's instruction text (eval Phase 3, P-2)](https://github.com/Dale1996-code/corolla-fix-helper/pull/190)
+- [PR #189: docs: refresh the roadmap and catch up the changelog through PR #187](https://github.com/Dale1996-code/corolla-fix-helper/pull/189)
+- [PR #188: fix(ask): read a cut quote's header unit in the cited chunk](https://github.com/Dale1996-code/corolla-fix-helper/pull/188)
 - [PR #187: fix(evidence): a figure must keep a unit printed in its header or next cell](https://github.com/Dale1996-code/corolla-fix-helper/pull/187)
 - [PR #186: test(planner): guard the unit-apart todo rows and pin a ± tolerance cut](https://github.com/Dale1996-code/corolla-fix-helper/pull/186)
 

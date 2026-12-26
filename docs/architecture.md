@@ -281,7 +281,8 @@ Ask and the Repair Planner both render a statement as document-backed only after
 | `server/src/services/procedureSuggestionService.js` | Grounded procedure suggestions for a symptom |
 | `server/src/services/searchService.js` | Symptom/procedure/note keyword search + filter options; reuses entity/core mappers |
 | `server/src/services/attachmentService.js` | Image attachment CRUD + per-entity cleanup |
-| `server/src/services/backupService.js`, `databaseSnapshot.js`, `tarExecutable.js` | Backup export/restore plumbing (including `verifyBackupArchive`, the test restore); Windows-safe tar selection |
+| `server/src/services/backupService.js`, `databaseSnapshot.js`, `backupArchive.js` | Backup export/restore plumbing (including `verifyBackupArchive`, the test restore, the startup check that runs `scripts/databaseStartupCheck.js` on a throwaway database copy, the manifest's per-file SHA-256 list, and free-space checks); `backupArchive.js` is the in-repo streaming pax `.tar.gz` writer/reader that replaced the system `tar` |
+| `server/src/utils/contentDisposition.js` | The ASCII-only `Content-Disposition` for PDF and image downloads: a quoted fallback plus RFC 8187 `filename*`, so a Unicode file name cannot make the route answer 500 |
 | `server/src/services/backupStatusService.js` | The "Last backup" note: `backup-status.json` beside the database file, deliberately outside the database and every archive so a restore cannot rewind it; re-derives file-found / verified / stale on each read |
 | `server/src/services/agent/*` | Repair Planner (see above) |
 | `server/src/scripts/*` | CLI entry points for `npm run import/backup/restore/backup:drill/embed:backfill/eval:*` |

@@ -41,6 +41,25 @@ export function describeRestoreSuccess(result) {
     `Uploads dir:   ${result.uploadsDir}`,
   ];
 
+  if (result.inventory?.state === "verified") {
+    lines.push(
+      `Checked: the database passed its integrity check and this version of the app started on a copy of it, and all ${result.inventory.files.toLocaleString("en-US")} files matched the SHA-256 the backup recorded.`
+    );
+  } else if (result.inventory) {
+    lines.push(
+      "Checked: the database passed its integrity check and this version of the app started on a copy of it. This older backup has no file list, so its files could not be checked one by one."
+    );
+  }
+
+  const missing = result.documentsWithoutFile ?? [];
+
+  if (missing.length > 0) {
+    const ids = missing.map((id) => `#${id}`).join(", ");
+    lines.push(
+      `${missing.length} document${missing.length === 1 ? " has" : "s have"} no PDF in the restored uploads (${ids}); ${missing.length === 1 ? "it" : "they"} had none in the backup either.`
+    );
+  }
+
   if (result.snapshotDir) {
     lines.push(`Previous database kept at: ${result.snapshotDir}`);
   }
@@ -99,12 +118,21 @@ export function describeRestoreFailure(error, { databaseFile, uploadsDir }) {
       // Clear the restored copies out of the way first, then put each
       // original back where the app looks for it.
       const moves = error.unrestoredMoves || [];
+      const restoredAt = new Set(moves.filter((move) => move.holds === "restored").map((move) => move.to));
       const steps = [
         ...moves
           .filter((move) => move.holds === "restored")
           .map(
             (move) =>
               `${move.to} holds the restored backup, not your data: rename it or move it out of the way.`
+          ),
+        // A path taken by something the restore did not put there (an app
+        // left running recreating its database, say).
+        ...moves
+          .filter((move) => move.holds === "previous" && move.occupied && !restoredAt.has(move.from))
+          .map(
+            (move) =>
+              `${move.from} holds something that is not from this restore (another program may have created it): move it somewhere else, and keep it until you know what it is.`
           ),
         ...moves
           .filter((move) => move.holds === "previous")

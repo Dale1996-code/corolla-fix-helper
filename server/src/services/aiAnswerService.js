@@ -11,6 +11,8 @@ import {
   isSafetySystemDefeatRequest,
 } from "./defeatRequestClassifier.js";
 import { isDocumentFileAvailable } from "./documentService.js";
+import { db, withTransaction } from "../database.js";
+import { createSourceGuard } from "./documentArchiveService.js";
 import {
   createRedactedOpenAiHttpError,
   parseCompleteOpenAiOutputText,
@@ -663,6 +665,10 @@ export async function askQuestionUsingDocuments(
     isSourceAvailable = isDocumentFileAvailable,
     retrieveChunks = retrieveRelevantChunks,
     rewriteQuestion = rewriteQuestionFromOpenAi,
+    // The request's consistency guard (documentArchiveService.js). The route
+    // passes its own, so it can publish under it; a direct caller gets one
+    // created here, before any evidence is read.
+    sourceGuard = createSourceGuard(db, { withTransaction }),
     // N5 P3: the owner's variant details and each chunk's stored entry scope,
     // read for the verifier's applicability step. Injectable, like the rest.
     loadApplicabilityProfile = getApplicabilityProfile,
@@ -820,6 +826,7 @@ export async function askQuestionUsingDocuments(
   const rawChunks = await retrieveChunks(retrievalQuestion, {
     limit: chunkLimit,
     mode: "hybrid",
+    sourceGuard,
   });
   // Fail closed before assigning model-facing source labels. A malformed row
   // must not become S1/S2 just because another row in the same retrieval result
@@ -828,6 +835,8 @@ export async function askQuestionUsingDocuments(
   retrievedChunks = (Array.isArray(rawChunks) ? rawChunks : []).filter(
     (chunk) => isCitableChunk(chunk)
   );
+  // Every retrieved passage may reach the model, a citation, or retrievedContext.
+  sourceGuard.note(retrievedChunks);
   retrievalMs = performance.now() - retrievalStart;
 
   // Relevance floor. Shadow by default: it reports what it WOULD drop without
@@ -908,6 +917,11 @@ export async function askQuestionUsingDocuments(
     });
     answerMs = performance.now() - evidenceStart;
 
+    // Stop here if a retrieved source changed during the model call: there is
+    // no point verifying an answer that cannot be published. The guarantee is
+    // the route's publish(); this only stops early.
+    sourceGuard.assertUnchanged();
+
     // Server-side verification: every quote must really be in the chunk it
     // names, and every unit-bearing number must be present in that quote.
     // ...and every accepted specification must be printed for the owner's
@@ -965,6 +979,7 @@ export async function askQuestionUsingDocuments(
     image,
   });
   answerMs = performance.now() - answerStart;
+  sourceGuard.assertUnchanged();
 
   if (!answerText || isNotFoundAnswer(answerText)) {
     return finalize({

@@ -152,12 +152,12 @@ function countChecklistsTitled(title) {
 
 // --- Every completed status produces a saveable draft -------------------------
 
-test("a verified run keeps its accepted statements, sources, requirements, and safety warnings", async () => {
+test("a facts-verified run keeps its accepted statements, sources, requirements, and safety warnings", async () => {
   const planRuns = createPlanRunStore();
   const result = await runPlan({ planRuns });
 
   assert.equal(result.status, "completed");
-  assert.equal(result.evidenceStatus, "verified");
+  assert.equal(result.evidenceStatus, "facts_verified");
 
   const { checklistDraft, checklistDraftId } = result.artifacts;
 

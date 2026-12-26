@@ -13,7 +13,7 @@
 // out: it quotes its own corpora's sentences, and a corpus must not be flagged for
 // sharing a run with the file that replays it.
 //
-// Reaching `verified` takes what spec Appendix A probe A1 describes: one accepted
+// Reaching `facts_verified` takes what spec Appendix A probe A1 describes: one accepted
 // technical claim per task, and a grounded "no tools" and "no parts" statement.
 // That is the finding the whole evaluation exists to make visible -- a plan can
 // carry every one of those and still omit a figure the manual prints.
@@ -133,7 +133,7 @@ const SITUATIONS = {
   },
   // D: a verified plan in a scenario with no essential confirmed fact. The planner
   // accepts a drive-belt claim for the timing-belt task (spec 16.1), which is
-  // exactly why "verified" cannot be read as "complete" there.
+  // exactly why "facts_verified" cannot be read as "complete" there.
   "s8-verified-drive-belt": {
     scenario: "S8-timing-belt",
     corpus: "S8",

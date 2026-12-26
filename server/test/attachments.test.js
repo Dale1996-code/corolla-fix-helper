@@ -241,3 +241,18 @@ test("deleting a note removes its attachments", async () => {
     .get(noteId).n;
   assert.equal(remaining, 0);
 });
+
+test("an image named with an emoji keeps its name and opens instead of answering 500", async () => {
+  const name = "❗️caliper — front.png";
+  const symptomId = await createSymptom("Caliper photo");
+  const created = await attachImageToSymptom(symptomId, name);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.attachment.originalFilename, name);
+
+  const file = await request(app).get(`/api/attachments/${created.body.attachment.id}/file`).buffer(true);
+
+  assert.equal(file.status, 200);
+  assert.equal(file.headers["x-content-type-options"], "nosniff");
+  const encoded = /filename\*=UTF-8''([^;]*)$/.exec(file.headers["content-disposition"])?.[1];
+  assert.equal(decodeURIComponent(encoded), name);
+});

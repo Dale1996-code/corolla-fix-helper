@@ -26,6 +26,7 @@ const initialRun = {
   narrative: "",
   artifacts: null,
   evidenceStatus: "",
+  procedureCompleteness: "",
   message: "",
   // Whether the server sent a frame that actually ends a run (`done`, `error`,
   // or `ai_not_configured`). A stream that just stops -- a dropped connection,
@@ -108,7 +109,7 @@ function NarrativePanel({ narrative }) {
 
 // What each status means, in the owner's terms.
 //
-// "Verified" describes THIS RUN, not the manuals: every statement shown was
+// "Facts verified" describes THIS RUN, not the manuals: every statement shown was
 // copied from a cited page of the uploaded PDFs, with its numbers as printed
 // there, a part named, and no "not" or range cut off. Those checks prove where
 // a statement came from. They do not prove it is the whole step (a sentence
@@ -116,11 +117,11 @@ function NarrativePanel({ narrative }) {
 // cover the whole repair, and the wording has to say so -- otherwise the badge
 // reads as an assurance the app cannot give.
 const EVIDENCE_STATUS = {
-  verified: {
-    label: "Verified against your documents",
+  facts_verified: {
+    label: "Facts verified",
     className: "bg-emerald-100 text-emerald-800",
     detail:
-      "Every statement below was copied from a cited page of your uploaded manuals, with its numbers as printed there. That shows where each statement came from, not that it is the complete or correct step, so read the cited page. It is also not a promise that your manuals cover the whole repair.",
+      "Every statement below was copied from a cited page of your uploaded manuals, with its numbers as printed there. That shows where each statement came from, not that it is the complete or correct step, so read the cited page.",
   },
   partial: {
     label: "Partly verified",
@@ -136,7 +137,12 @@ const EVIDENCE_STATUS = {
   },
 };
 
-function EvidencePanel({ evidenceStatus, evidence }) {
+// Shown with every finished plan, whatever its evidence status: checked facts and
+// a complete procedure are different questions, and the app can only answer the
+// first (PL-1). The server never sends "confirmed" today, and any other value,
+// including a missing one, reads as not confirmed.
+function EvidencePanel({ evidenceStatus, procedureCompleteness, evidence }) {
+  const procedureConfirmed = procedureCompleteness === "confirmed";
   const status = EVIDENCE_STATUS[evidenceStatus];
 
   if (!status) {
@@ -151,6 +157,11 @@ function EvidencePanel({ evidenceStatus, evidence }) {
         <span className={`rounded-full px-3 py-1 text-xs font-semibold ${status.className}`}>
           {status.label}
         </span>
+        {procedureConfirmed ? null : (
+          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">
+            Procedure not confirmed
+          </span>
+        )}
         {evidence?.verifiedClaims?.length ? (
           <span className="text-xs text-slate-500">
             {evidence.verifiedClaims.length} verified statement
@@ -159,6 +170,12 @@ function EvidencePanel({ evidenceStatus, evidence }) {
         ) : null}
       </div>
       <p className="mt-2 text-sm leading-6 text-slate-600">{status.detail}</p>
+      {procedureConfirmed ? null : (
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          The app cannot tell whether any steps are missing, so read the full procedure in your
+          manuals before starting.
+        </p>
+      )}
       {gaps.length ? (
         <div className="mt-3">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Gaps</h4>
@@ -180,8 +197,8 @@ const SAFETY_ACK_LABEL =
   "I understand this plan includes safety-critical work, and that before starting I must read the cited procedures, warnings, lifting points, and torque specifications for myself.";
 
 // The limit of what the checkbox means. It has to be next to the control,
-// because the readiness score jumping to Ready right after it is ticked is
-// exactly the moment "acknowledged" could be misread as "approved".
+// because the readiness score going up right after it is ticked is exactly the
+// moment "acknowledged" could be misread as "approved".
 const SAFETY_ACK_DISCLAIMER =
   "Ticking this box does not mean the repair is safe, that the plan is correct, or that it suits your skill level. It only records that you have seen and understood this warning.";
 
@@ -218,7 +235,7 @@ function SafetyAcknowledgment({ readiness, safetyAck, onToggle, canAcknowledge }
       <p className="mt-1 text-sm leading-6 text-amber-900">
         {acknowledged
           ? "You have acknowledged the risk in this plan. Untick the box to withdraw it. This is what was flagged:"
-          : "This plan cannot reach Ready until you acknowledge the risk below. Here is what was flagged:"}
+          : "These points stay unearned until you acknowledge the risk below. Here is what was flagged:"}
       </p>
       {hazards.length ? (
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-900">
@@ -848,6 +865,7 @@ export function RepairPlannerPage() {
           // deltas any more -- the planner no longer emits them.
           narrative: event.text || "",
           evidenceStatus: event.evidenceStatus || "",
+          procedureCompleteness: event.procedureCompleteness || "",
           artifacts: event.artifacts || current.artifacts,
           statusMessage: "",
           sawTerminalEvent: true,
@@ -1290,6 +1308,7 @@ export function RepairPlannerPage() {
         <ActivityLog activity={run.activity} statusMessage={run.statusMessage} isRunning={isRunning} />
         <EvidencePanel
           evidenceStatus={run.evidenceStatus}
+          procedureCompleteness={run.procedureCompleteness}
           evidence={run.artifacts?.evidence}
         />
         <NarrativePanel narrative={run.narrative} />

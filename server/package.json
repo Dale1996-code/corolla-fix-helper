@@ -19,6 +19,7 @@
     "backfill:applicability": "node src/scripts/backfillApplicability.js",
     "check:applicability-labels": "node src/scripts/checkApplicabilityLabels.js",
     "recover:zero-chunks": "node src/scripts/recoverZeroChunkDocuments.js",
+    "library:archive": "node src/scripts/libraryArchive.js",
     "analyze:ocr-quality": "node src/scripts/analyzeOcrChunkQuality.js",
     "eval:retrieval": "node src/scripts/evalHybridRetrieval.js",
     "eval:rerank": "node src/scripts/evalRerankAb.js",

@@ -239,7 +239,7 @@ test("every todo row still fails (remove todo when a fix lands)", () => {
 
 // ---- 5. Readiness invariants (I-2, I-3) ----
 
-const STATUSES = ["verified", "partial", "not_found"];
+const STATUSES = ["facts_verified", "partial", "not_found"];
 const requirements = {
   tools: { status: "satisfied", required: [], missing: [] },
   parts: { status: "satisfied", required: [], missing: [] },
@@ -261,6 +261,9 @@ test("readiness invariants hold for every brief x evidence status x acknowledgme
           ackSafety,
           requirements,
           evidenceStatus,
+          // Only a test can say this (PL-1). Without it nothing reaches ready
+          // and I-2/I-3 would hold vacuously.
+          procedureCompleteness: "confirmed",
         });
         const where = `${row.id} ${evidenceStatus} ack=${ackSafety} -> ${result.level}`;
 

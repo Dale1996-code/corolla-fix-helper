@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db } from "../database.js";
 import { getVehicle } from "../services/vehicleService.js";
+import { ACTIVE_DOCUMENT_SQL } from "../services/documentArchiveService.js";
 
 export const dashboardRouter = Router();
 
@@ -93,6 +94,7 @@ function listFavoriteDocuments(vehicleId, limit) {
         updated_at
       FROM documents
       WHERE vehicle_id = ?
+      AND ${ACTIVE_DOCUMENT_SQL}
       AND is_favorite = 1
       ORDER BY updated_at DESC, id DESC
       LIMIT ?
@@ -115,6 +117,7 @@ function listRecentDocuments(vehicleId, limit) {
         updated_at
       FROM documents
       WHERE vehicle_id = ?
+      AND ${ACTIVE_DOCUMENT_SQL}
       ORDER BY updated_at DESC, id DESC
       LIMIT ?
     `)
@@ -221,6 +224,7 @@ function listRecentActivity(vehicleId, limit) {
           COALESCE(updated_at, created_at) AS updated_at
         FROM documents
         WHERE vehicle_id = ?
+        AND ${ACTIVE_DOCUMENT_SQL}
 
         UNION ALL
 
@@ -269,11 +273,11 @@ function listRecentActivity(vehicleId, limit) {
 
 function getSummaryCounts(vehicleId) {
   const totalDocuments = db
-    .prepare("SELECT COUNT(*) AS total FROM documents WHERE vehicle_id = ?")
+    .prepare(`SELECT COUNT(*) AS total FROM documents WHERE vehicle_id = ? AND ${ACTIVE_DOCUMENT_SQL}`)
     .get(vehicleId).total;
 
   const favoriteDocuments = db
-    .prepare("SELECT COUNT(*) AS total FROM documents WHERE vehicle_id = ? AND is_favorite = 1")
+    .prepare(`SELECT COUNT(*) AS total FROM documents WHERE vehicle_id = ? AND is_favorite = 1 AND ${ACTIVE_DOCUMENT_SQL}`)
     .get(vehicleId).total;
 
   const totalSymptoms = db

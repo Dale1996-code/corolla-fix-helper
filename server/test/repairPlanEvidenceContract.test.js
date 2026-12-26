@@ -342,7 +342,7 @@ test("a claim may not cut a range or drop a sign, even with a trimmed quote", ()
   ];
 
   for (const statement of cases) {
-    const { accepted, rejected } = verifyAgainst(text, { kind: "vehicle_fact", claim: statement, evidenceQuote: statement });
+    const { accepted, rejected } = verifyAgainst(text, { kind: "vehicle_fact", claim: statement, evidenceQuote: statement }, "Replace the alternator");
     assert.equal(accepted.length, 0, statement);
     assert.equal(rejected[0].reason, "range_cut", statement);
   }
@@ -354,7 +354,7 @@ test("a claim may not cut a range or drop a sign, even with a trimmed quote", ()
     kind: "vehicle_fact",
     claim: "Alternator output: 13.2 to 14.8 V",
     evidenceQuote: "Alternator output: 13.2 to 14.8 V",
-  });
+  }, "Replace the alternator");
   assert.equal(whole.accepted.length, 1, "the whole range verifies");
 });
 
@@ -449,7 +449,7 @@ test("a claim ending on a number with no unit after it is not a cut", () => {
   ];
 
   for (const [text, statement] of cases) {
-    const { accepted, rejected } = verifyAgainst(text, { kind: "procedure", claim: statement, evidenceQuote: statement });
+    const { accepted, rejected } = verifyAgainst(text, { kind: "procedure", claim: statement, evidenceQuote: statement }, "Measure the bore");
     assert.equal(accepted.length, 1, `${statement} -> ${rejected[0]?.reason}`);
   }
 });
@@ -501,7 +501,7 @@ test("the middle-dot spelling N·m is a unit like N*m", () => {
     kind: "procedure",
     claim: "Wheel hub nut: tighten to 216 N·m",
     evidenceQuote: "Wheel hub nut: tighten to 216 N·m",
-  });
+  }, "Replace the wheel hub");
   assert.equal(whole.accepted.length, 1, whole.rejected[0]?.reason);
 });
 
@@ -566,7 +566,7 @@ test("a planner-only unit counts only as a whole word after its figure", () => {
     kind: "procedure",
     claim: "Allow the sealant to cure for 15 minutes",
     evidenceQuote: "Allow the sealant to cure for 15 minutes",
-  });
+  }, "Replace the sealant");
   assert.equal(kept.accepted.length, 1, kept.rejected[0]?.reason);
 });
 
@@ -744,7 +744,7 @@ test("an empty claims array can only ever be not_found", () => {
   assert.equal(result.citations.length, 0);
 });
 
-test("cherry-picking cannot reach verified: one rejection keeps the run partial", () => {
+test("cherry-picking cannot reach facts_verified: one rejection keeps the run partial", () => {
   const result = build([
     claim(),
     claim({ claim: "torque the caliper bolts to 90 ft-lb", evidenceQuote: "torque the caliper bolts to 90 ft-lb" }),
@@ -752,9 +752,9 @@ test("cherry-picking cannot reach verified: one rejection keeps the run partial"
 
   // One good claim survives, but the dropped one is an admission that something
   // requested could not be grounded. It must not be silently discarded into a
-  // clean "verified".
+  // clean "facts_verified".
   assert.equal(result.verifiedClaims.length, 1);
-  assert.notEqual(result.evidenceStatus, "verified");
+  assert.equal(result.evidenceStatus, "partial");
   assert.ok(result.gaps.length >= 1);
 });
 
@@ -770,7 +770,7 @@ test("a multi-task plan with evidence for only one task is partial", () => {
   assert.match(result.gaps.join(" "), /No verified evidence was found for task 2/);
 });
 
-test("verified requires every task covered and both requirement groups resolved", () => {
+test("facts_verified requires every task covered and both requirement groups resolved", () => {
   const result = build(
     [
       claim(),
@@ -780,7 +780,9 @@ test("verified requires every task covered and both requirement groups resolved"
     { availableTools: ["10 mm wrench", "socket set"], availableParts: ["brake pads"] }
   );
 
-  assert.equal(result.evidenceStatus, "verified");
+  assert.equal(result.evidenceStatus, "facts_verified");
+  // Every check passed, and the procedure is still not claimed to be complete.
+  assert.equal(result.procedureCompleteness, "not_confirmed");
   assert.equal(result.requirements.tools.status, "satisfied");
   assert.equal(result.requirements.parts.status, "satisfied");
   assert.deepEqual(result.gaps, []);
@@ -1099,7 +1101,7 @@ test("a spec naming another kind of the task's part is not grounded by the share
   assert.equal(rejected[0]?.reason, "subject_missing");
 });
 
-// --- The task-subject check: what it still cannot see -----------------------
+// --- The task-subject check: what it catches and what it cannot see ----------
 //
 // Invented text, from an investigation after roadmap N9 / PR #203 (2026-11-27),
 // which also measured each gap against the real library (counts in
@@ -1124,14 +1126,13 @@ function coversTask(statement, task, kind) {
   return result.coverage[0].covered;
 }
 
-// S-1: only a numeric_spec is matched to its task. The same off-task figure
-// filed as a procedure, vehicle_fact, or safety_instruction is accepted, and it
-// covers the task, so it can move the plan to partial or verified.
+// S-1 (closed by PL-3): a figure with a unit must match its task under every
+// statement kind, so relabelling an off-task figure no longer covers the task.
 const OFF_TASK_FIGURE = "Swap the accessory belt every 50,000 miles";
 const NON_SPEC_KINDS = ["procedure", "vehicle_fact", "safety_instruction"];
 
-// S-2: a word the TASK uses as a modifier ("engine" in "engine oil") counts on
-// its own, so any spec sharing it is grounded: another part, or a verb.
+// S-2 (closed by PL-3): a word the TASK uses as a modifier ("engine" in "engine
+// oil") does not ground a spec on its own when the task starts with a repair verb.
 const MODIFIER_SHARE_CASES = [
   ["Engine coolant capacity 5.9 L", "Change the engine oil"],
   ["Ignition timing 9 deg BTDC at idle", "Replace the timing chain"],
@@ -1140,16 +1141,18 @@ const MODIFIER_SHARE_CASES = [
   ["Brake pedal free play 3 mm", "Replace the front brake pads"],
 ];
 
-// S-3: another task word grounds the claim when the shared head is
-// contradicted: "tensioner" carries a drive-belt part into a timing-belt job.
+// S-3 (closed by PL-3): "tensioner" no longer carries a drive-belt part into a
+// timing-belt job, because the shared head "belt" is contradicted.
 const OTHER_TASK_WORD_CASE = ["Drive belt tensioner bolt 21 N*m", "Replace the timing belt tensioner"];
 
 // S-4: the modifier is only the word right before, so reversed or separated
-// wording escapes. Neither shape was found in the library.
+// wording escapes. Owner decision (PL-3, 2026-12-25): left open, because neither
+// shape was found in the library.
 const REVERSED_CASES = ["Belt, drive: deflection 9 mm", "Drive V-belt deflection 9 mm"];
 
 // S-5 (the safe direction, since N9): when the owner's word for a part is not
-// the manual's, an honest spec is rejected. Each verified before N9.
+// the manual's, an honest spec is rejected. Each verified before N9. Owner
+// decision (PL-3, 2026-12-25): left open; a fix needs a synonym list to maintain.
 const SYNONYM_CASES = [
   ["V-ribbed belt deflection 9 mm", "Replace the serpentine belt"],
   ["Generator drive belt deflection 9 mm", "Replace the alternator belt"],
@@ -1159,24 +1162,102 @@ const SYNONYM_CASES = [
 ];
 
 // S-6 (the safe direction): punctuation is not a boundary, so a heading's word
-// before a colon reads as the part's modifier ("lubrication" for "oil").
+// before a colon reads as the part's modifier ("lubrication" for "oil"). Owner
+// decision (PL-3, 2026-12-25): left open.
 const HEADING_CASE = ["FIT SUMP PLUG [ LUBRICATION: OIL AND OIL FILTER ] Torque: 39 N*m", "Change the engine oil"];
 
-test("today: an off-task figure is rejected as a numeric_spec but covers the task under any other kind", () => {
+// S-7: a tool or part requirement is not matched to its task, so an off-task
+// figure filed as a required_part still covers it. Owner decision (PL-3,
+// 2026-12-25): left open, because an honest requirement ("10 mm socket") rarely
+// names the task's part.
+function requirementCovers(kind, statement, itemName) {
+  const result = build([claim({ kind, claim: statement, evidenceQuote: statement, itemName })], {
+    tasks: [{ id: 1, title: TIMING_TASK, compound: false, clauses: [] }],
+    sources: [makeSource("S1", `${statement}.`)],
+  });
+  return result.coverage[0].covered;
+}
+
+const offTaskPartCovers = () => requirementCovers("required_part", "Accessory belt, 1,200 mm long", "accessory belt");
+
+test("a tool or part requirement is not matched to its task", () => {
+  const honest = { kind: "required_tool", claim: "Use a 10 mm socket", evidenceQuote: "Use a 10 mm socket", itemName: "10 mm socket" };
+  assert.equal(verifyAgainst("Use a 10 mm socket.", honest, TIMING_TASK).accepted.length, 1);
+  assert.equal(offTaskPartCovers(), true);
+});
+
+test("an off-task figure with a unit covers no task under any statement kind", () => {
   assert.equal(subjectVerdict(OFF_TASK_FIGURE, TIMING_TASK), "subject_missing");
   assert.equal(coversTask(OFF_TASK_FIGURE, TIMING_TASK, "numeric_spec"), false);
 
   for (const kind of NON_SPEC_KINDS) {
-    assert.equal(subjectVerdict(OFF_TASK_FIGURE, TIMING_TASK, kind), "accepted", kind);
-    assert.equal(coversTask(OFF_TASK_FIGURE, TIMING_TASK, kind), true, kind);
+    assert.equal(subjectVerdict(OFF_TASK_FIGURE, TIMING_TASK, kind), "subject_missing", kind);
+    assert.equal(coversTask(OFF_TASK_FIGURE, TIMING_TASK, kind), false, kind);
+    // A unit only the planner reads is a unit too.
+    assert.equal(subjectVerdict("Run the wiper motor for 30 seconds", TIMING_TASK, kind), "subject_missing", kind);
   }
 });
 
-test("today: a shared modifier word, another task word, or reversed wording grounds an off-task spec", () => {
-  for (const [statement, task] of [...MODIFIER_SHARE_CASES, OTHER_TASK_WORD_CASE]) {
-    assert.equal(subjectVerdict(statement, task), "accepted", `${statement} / ${task}`);
+test("a statement with no figure, or a figure with no unit, is not matched to its task", () => {
+  for (const kind of NON_SPEC_KINDS) {
+    assert.equal(subjectVerdict("Remove the 2 cover bolts", TIMING_TASK, kind), "accepted", kind);
+    assert.equal(subjectVerdict("Disconnect the negative battery cable", TIMING_TASK, kind), "accepted", kind);
   }
+});
 
+test("an on-task figure with a unit is accepted under every statement kind", () => {
+  for (const kind of NON_SPEC_KINDS) {
+    assert.equal(subjectVerdict("Replace the timing belt every 60,000 miles", TIMING_TASK, kind), "accepted", kind);
+  }
+});
+
+test("two words of the task's part ground a spec that omits its last word", () => {
+  assert.equal(subjectVerdict("Oil pan drain plug 37 N*m", "Replace the oil drain plug gasket"), "accepted");
+  assert.equal(subjectVerdict("Oil pan bolt 9 N*m", "Replace the oil drain plug gasket"), "subject_missing");
+});
+
+// The cost of the rule, accepted by the owner (PL-3, 2026-12-25): the words alone
+// cannot tell this honest line from "Brake pedal free play 3 mm".
+test("a neighbouring part's figure needs a quote that also names the task's part", () => {
+  const task = "Replace the front brake pads";
+  const bolts = "Brake caliper slide pin 29 N*m";
+  assert.equal(subjectVerdict(bolts, task), "subject_missing");
+
+  const quote = `Fit the brake pads. ${bolts}`;
+  assert.equal(verifyAgainst(`${quote}.`, { kind: "numeric_spec", claim: bolts, evidenceQuote: quote }, task).accepted.length, 1);
+});
+
+test("the repair verb is not the task's part, however many verbs open the task", () => {
+  for (const task of ["Flush the brake fluid", "Drain and flush the brake fluid", "Please flush the brake fluid"]) {
+    assert.equal(subjectVerdict("Flush the cooling system with 6.5 L of water", task), "subject_missing", task);
+    assert.equal(subjectVerdict("Brake fluid capacity 0.5 L", task), "accepted", task);
+  }
+});
+
+test("a compound task's clause is held to the same rule when the verb is in the title", () => {
+  const task = {
+    id: 1,
+    title: "Replace the timing belt and water pump",
+    compound: true,
+    clauses: ["Replace the timing belt", "water pump"],
+  };
+  const verdict = (statement) =>
+    verifyClaims([claim({ kind: "numeric_spec", clauseIndex: 1, claim: statement, evidenceQuote: statement })], {
+      sourcesById: new Map([["S1", makeSource("S1", `${statement}.`)]]),
+      tasks: [task],
+    });
+
+  assert.equal(verdict("Water temperature 90 °C").rejected[0]?.reason, "subject_missing");
+  assert.equal(verdict("Water pump bolt 11 N*m").accepted.length, 1);
+});
+
+test("a shared modifier word, or another task word beside a contradicted part, does not ground a spec", () => {
+  for (const [statement, task] of [...MODIFIER_SHARE_CASES, OTHER_TASK_WORD_CASE]) {
+    assert.equal(subjectVerdict(statement, task), "subject_missing", `${statement} / ${task}`);
+  }
+});
+
+test("today: reversed wording grounds an off-task spec", () => {
   for (const statement of REVERSED_CASES) {
     assert.equal(subjectVerdict(statement, TIMING_TASK), "accepted", statement);
   }
@@ -1201,25 +1282,6 @@ test("controls any change to the task-subject check must keep", () => {
 });
 
 const SUBJECT_TODO_ROWS = [
-  {
-    id: "S-1",
-    todo: "planner-subject-kind-bypass",
-    check() {
-      for (const kind of NON_SPEC_KINDS) {
-        assert.equal(coversTask(OFF_TASK_FIGURE, TIMING_TASK, kind), false, `${kind} covers the timing-belt task`);
-      }
-    },
-  },
-  ...MODIFIER_SHARE_CASES.map(([statement, task], index) => ({
-    id: `S-2.${index + 1}`,
-    todo: "planner-subject-modifier-share",
-    check: () => assert.equal(subjectVerdict(statement, task), "subject_missing", `${statement} / ${task}`),
-  })),
-  {
-    id: "S-3",
-    todo: "planner-subject-other-task-word",
-    check: () => assert.equal(subjectVerdict(...OTHER_TASK_WORD_CASE), "subject_missing"),
-  },
   ...REVERSED_CASES.map((statement, index) => ({
     id: `S-4.${index + 1}`,
     todo: "planner-subject-reversed-wording",
@@ -1234,6 +1296,11 @@ const SUBJECT_TODO_ROWS = [
     id: "S-6",
     todo: "planner-subject-heading-punctuation",
     check: () => assert.equal(subjectVerdict(...HEADING_CASE), "accepted"),
+  },
+  {
+    id: "S-7",
+    todo: "planner-subject-requirement-bypass",
+    check: () => assert.equal(offTaskPartCovers(), false),
   },
 ];
 

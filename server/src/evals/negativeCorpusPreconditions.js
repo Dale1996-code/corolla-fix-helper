@@ -11,6 +11,12 @@
 // re-verify rather than letting a stale expectation stay green. It reads the
 // live database, so it runs only in the live eval (scripts/evalAnswers.js),
 // never in the unit suite.
+//
+// Only ACTIVE documents count: an archived document can never be evidence, so a
+// timing-belt page inside one does not make a refusal stale. A snapshot taken
+// before migration 009 has no archive and reads every document as active.
+
+import { activeDocumentSqlFor } from "../services/documentArchiveService.js";
 
 /**
  * Apply one rule table to a set of chunk rows.
@@ -84,10 +90,11 @@ export function checkTurboRefusalPrecondition(database) {
       `select c.page_number, c.chunk_text, d.title
          from document_chunks c
          join documents d on d.id = c.document_id
-        where c.chunk_text like '%boost%'
+        where (c.chunk_text like '%boost%'
            or c.chunk_text like '%turbo%'
            or c.chunk_text like '%Boost%'
-           or c.chunk_text like '%Turbo%'`
+           or c.chunk_text like '%Turbo%')
+          and ${activeDocumentSqlFor(database, "d")}`
     )
     .all();
 
@@ -126,9 +133,10 @@ export function checkTimingBeltRefusalPrecondition(database) {
       `select c.page_number, c.chunk_text, d.title
          from document_chunks c
          join documents d on d.id = c.document_id
-        where c.chunk_text like '%belt%'
+        where (c.chunk_text like '%belt%'
            or c.chunk_text like '%Belt%'
-           or c.chunk_text like '%BELT%'`
+           or c.chunk_text like '%BELT%')
+          and ${activeDocumentSqlFor(database, "d")}`
     )
     .all();
 

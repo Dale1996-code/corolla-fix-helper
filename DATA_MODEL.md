@@ -79,6 +79,7 @@ Important fields:
 - `is_bookmarked`
 - `created_at`
 - `updated_at`
+- `archived_at`, `archived_reason`, `archive_batch` (migration `009`; all `NULL` = active)
 
 Current use:
 
@@ -95,6 +96,12 @@ Current use:
 - Delete documents and clean up related links.
 
 `file_md5` stores the lowercase hex MD5 of the PDF's exact bytes, written by both the web upload and the bulk importer (`utils/fileMd5.js`). The partial unique index `idx_documents_file_md5` (on non-empty values) is what keeps one file from becoming two documents: an upload of bytes already in the library is refused with a `409` that names the existing document, and the importer skips them. Before audit 1B-03 only the importer wrote the column, so web uploads carried `NULL` and could be duplicated freely; migration `007` backfilled them (see below). `NULL` remains legal, and still marks a row whose hash could not be recorded. MD5 is used here as a duplicate key for local repair PDFs, not as a security feature.
+
+**Soft archive (migration `009`).** `archived_at` set means the document is out of the active library: no retrieval path (Ask, the planner, procedure suggestions), keyword search, picker, Documents list default, or dashboard returns it. Nothing else about it changes, so restore is exact. The predicate is `ACTIVE_DOCUMENT_SQL` in `services/documentArchiveService.js`. `file_md5` is kept, so the same bytes can never be uploaded or imported again as a second, active copy. An older document that migration `007` had to leave with `file_md5` `NULL` (its identical twin took the unique value) is found by size and hash at upload and import, so deleting that twin cannot let its bytes back in either.
+
+### `document_archive_log`
+
+The audit log of every archive, restore, and permanent delete (migration `009`, rebuilt by `010`): `id`, `document_id`, `action` (`archive` / `restore` / `delete`), `batch`, `reason`, `source` (`cli`, `api`), `chunk_count`, `chunk_digest` (SHA-256 over the document's chunk ids, positions, text, and embeddings; restore re-checks it), `file_md5`, `operation_id` (one per run, `op-<UTC time>-<8 hex>`; an Undo restores by it, so runs that share a `batch` label stay apart; `NULL` on rows written before migration `010`), `created_at`. It has **no foreign key**, so the trail outlives a later permanent delete. Its largest `id` is the *library generation*, which moves on every archive, restore, and delete in any process: the embedding cache is keyed on it, and each AI request compares against it (`createSourceGuard`) before it publishes.
 
 Favorites (`is_favorite`) and bookmarks (`is_bookmarked`) are two independent saved-document flags. Tags are stored separately in the `tags` and `document_tags` tables.
 
@@ -482,6 +489,17 @@ Applied migrations:
   embedding version is touched, so nothing needs re-embedding, and older code ignores the
   columns. Measured on a `VACUUM INTO` copy of the owner's library on 2026-11-11: the backfill
   tagged 20,447 of 20,447 chunks in about 6 seconds, with every embedding byte-identical.
+- `009_document_archive` — adds the nullable `archived_at`, `archived_reason`, and
+  `archive_batch` columns to `documents` and the `document_archive_log` table (see above).
+  Additive: every existing document reads as active. Its text is fixed: it briefly gained
+  `operation_id` in an unmerged revision, and that change moved to `010` so a database that had
+  applied the original is not stranded.
+- `010_document_archive_log_events` — rebuilds `document_archive_log` with `operation_id` (and its
+  index) and an `action` check that also allows `delete`. Every row is copied with its id; an
+  `operation_id` the table already has (from that unmerged revision) is kept, and no id is invented
+  for older rows. Upgrades databases at `007`, at the original `009`, and at the revised `009`
+  (`documentArchiveMigration.test.js`). The archive command never runs migrations: it refuses a
+  database that is not at `010` and says to start the app.
 
 ## Not In The Current Schema
 

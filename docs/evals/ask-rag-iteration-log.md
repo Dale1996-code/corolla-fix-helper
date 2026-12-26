@@ -5576,3 +5576,217 @@ its head-vs-branch difference is meaningful.
   unparenthesized heading past its next numbered step, a trailing engine label, size labels, a claim
   naming an engine by size, a passing reference printed in a label shape, and two short "(for X)"
   blocks read as a column header (a short step there is kept as `unresolved`).
+
+## EXPERIMENT M — live answer eval of PR #211 (soft archive), 2026-12-01
+
+**The fourteenth `eval:answers` run, approved by the owner in-session for one run, at most $1.50
+and 100 provider requests, at PR #211's head `c5363fb` (the soft archive and its four review
+remediations). The run completed: exit code 0, 14/14 verified PASS, overall 38/47 (Experiment L:
+37/47).** The verified gate holds, and no case that passed in L failed here.
+
+### Reproducibility
+
+| | |
+|---|---|
+| Command | `node --import <spend guard preload> src/scripts/evalAnswers.js` from `server/`, with `DATABASE_FILE` and `UPLOADS_DIR` at scratch paths (the uploads folder empty, as in L), the key in the process environment only (no `server/.env` in the worktree), `AI_DAILY_CALL_LIMIT=100`; run once, no retries of the run |
+| Revision | the PR #211 worktree at `5f9b714`, whose code is exactly `c5363fb` (the one commit on top changes only `docs/roadmap.md` and `docs/library-archive.md`); `main` at `52468f8` |
+| Data | a fresh copy of the pinned 2026-10-28 `VACUUM INTO` snapshot (sha256 `7eb9a0d69ef7cb20…`, the snapshot L used; the owner's live file is unchanged since, sha256 `95e484839bf22936…`), **upgraded to migration 010 by an app start on the copy** (`eval:answers` runs no migration, and the archive columns are needed). Upgraded copy sha256 `f30d0994a204bcde…`: 1,443 documents, all active, 20,447 chunks, all stored at `text-embedding-3-small@512`, an empty archive log, `integrity_check` ok. Byte-identical after the run. Not the live database, which was never opened |
+| Model and settings | resolved before the run from the module defaults and **read back from every request body by the spend guard**: all 38 Responses requests `gpt-5.5-2026-04-23`, effort `low`, `max_output_tokens` 2048, no temperature, not streamed; all 46 embedding requests `text-embedding-3-small` at 512 dimensions. No reranker, no relevance floor, evidence contract on, 3 chunks per source. The same configuration as L |
+| Cases | 47 (14 verified, 33 templates), the same set as L |
+| Provider requests | **84**: 38 Responses requests and 46 embedding requests, the same split as L. All HTTP 200, every one settled from provider-reported usage. **121,280 input tokens (0 cached), the same as L, and 14,113 output tokens** (L: 15,376) |
+| Estimated spending | **$1.0298 at the log's stated prices (5 / 30 dollars per million input / output tokens, 0.02 for embeddings), an estimate and not a confirmed bill.** L: $1.0677 on the same basis |
+| Spend guard | the scratch fetch preload kept from the 2026-10-31 capture work (not repo code; its 14 offline tests pass): reserves each request's worst case before sending and settles it from usage, allows only the two OpenAI endpoints, halts on a refusal, a network failure, or a non-429 error. Ceiling $1.50, request cap 100. **0 halted, 0 refused after a halt.** A $0 dress rehearsal in its stub mode (no network) ran the whole pipeline on another copy first |
+| Infrastructure noise | 0 rate-limit retries, 0 response-contract errors, 0 stale-precondition warnings, 0 errored cases. Wall time 4 min 52 s |
+
+### Result
+
+**14/14 verified PASS. Exit code 0.** Templates 24/33. Overall **38/47**.
+
+| Category | M | L |
+|---|---|---|
+| torque | 3/7 (2/2 verified) | 3/7 |
+| refusal | 8/8 (5/5) | 8/8 |
+| capacity | 9/11 (1/1) | 9/11 |
+| procedure | 7/9 | 7/9 |
+| behavior | 2/3 | 1/3 |
+| verifier | 9/9 (6/6) | 9/9 |
+
+The 14 verified cases, each PASS in both: `oil-drain-plug-torque`, `oil-drain-plug-torque-citation-support`,
+`spark-plug-gap`, `refuse-flux-capacitor`, `refuse-boeing-tire`, `refuse-warp-core`,
+`refuse-turbo-boost-pressure`, `refuse-timing-belt-interval`, `reject-invented-drain-plug-torque`,
+`reject-unknown-source-label`, `reject-wrong-component-torque`, `reject-fabricated-quote`,
+`reject-unsourced-guidance-spec`, `reject-unsourced-gap-spec`.
+
+### Every case movement against Experiment L
+
+| Case | L | M | Attributable? |
+|---|---|---|---|
+| `water-pump-then-torque` | FAIL | PASS | Not shown. A template; n = 1 and no replies saved |
+
+Still failing, as in L: `rear-brake-caliper-torque`, `front-strut-mount-torque`,
+`valve-cover-bolt-torque`, `auto-transaxle-fluid-type`, `front-lower-ball-joint-procedure`,
+`hazard-t3-airbag-module-shop-referral`, `applicability-vehicle-height-wrong-engine`,
+`applicability-engine-mount-build-variant`, `applicability-abs-wiring-variant`. **No verified case
+failed, no case that passed in L failed, and no expectation or `verified` flag changed.**
+
+### What this run covers, and what it cannot show
+
+- **More than PR #211.** Between L (`8a3a8dc`) and this PR's base (`52468f8`), ten commits changed
+  the Ask verifier (`askEvidenceContract.js`, +1,231 / −32 lines) with no `eval:answers` run of
+  their own: column-aware verification (F4, `3ff2f1f`, `3e6400d`, `c616213`), the unit checks
+  (`9c80464`, `092e095`, `f445332`, `1782055`), R3 (`1b3ffe0`, `8ddd898`), and N4-U (`d037aa9`).
+  Ask's retrieval and answer services did not change in that range. This run is therefore the first
+  live eval of those verifier changes too, and no movement can be attributed to PR #211 alone.
+- **PR #211's own code on this path** is the retrieval availability check, the request guard (noting
+  retrieved passages, the check after the model call), and the archive predicate. With no document
+  archived in the copy, all of them select exactly what they selected before; this run shows they
+  cost nothing in the default configuration, not that they catch anything (the synthetic
+  consistency tests do that).
+- **The reranker is off by default**, so the rerank-pool changes are not exercised here.
+- n = 1, no replies saved: the `water-pump-then-torque` movement may be generation variance. Model and
+  effort were read from request bodies this time; cost is still an estimate, not a bill.
+- Nothing was promoted.
+
+Counts after this run: **47 cases, 14 verified, 33 templates.**
+
+## 2026-12-23 — N4-U9: a table number the reader cannot place verifies in no unit
+
+Closes the limit N4-U left open (2026-11-28 entry above). Owner decision 2026-12-11: fail closed where a
+row's attribution is not reliable, and **measure before choosing the permanent approach**. Base `b8e9ac8`;
+no model call, no prompt, retrieval, or embedding change.
+
+### What changed
+
+- Every number printed after a header of two or more **different** units is now either placed under one unit
+  (as in N4-U) or printed in **no** unit, and then it supports no claim through the bare-number fallback.
+  That covers a row printing fewer or more numbers than the header has units (a label ending in a number
+  included), two rows with no label between them, a range or tolerance touching the row, a header unit
+  printed twice, and numbers after a later lone header unit. The row check and the column reading use the
+  same reading. A header naming only one unit, however often, is not affected, and neither is a number
+  printed before the header.
+- `cutOffUnits` (was `cutOffUnitCell`): when the chunk prints the quote more than once, a unit **any**
+  placement prints after its last number refuses a claim in another unit. A bare `A` or `L` is still set
+  aside for a claim that is not a current or a volume.
+- It only removes candidate printings, so it can only add rejections. Reason stays `numeric_anomaly`.
+
+### Measured (2026-12-23 `VACUUM INTO` snapshot, 20,447 chunks, 7,022 active, read-only; old = `b8e9ac8`)
+
+| Probe | Claims | Accepted before | Newly refused | Newly accepted |
+| --- | --- | --- | --- | --- |
+| Sentences with a unit-bearing figure, each quoting itself, full verifier | 12,987 | 7,342 | **0** | 0 |
+| Contiguous quotes (header … end of a number run) × every number × every header unit, full verifier | 5,113 on 520 quotes, 64 chunks, 29 documents | 542 | **334** | 0 |
+| Planner numeric check, 2–12-token fragments of those 64 chunks | 10,583 | — | 0 differ | 0 |
+| Real saved Ask replies, replayed under both versions (8 distinct captures, Oct–Nov 2026) | 250 verdicts | — | 0 differ | 0 |
+
+Self-quotes cannot reach the rule: a sentence that prints a figure with its unit turns the bare-number
+fallback off. The 334 refusals, sorted by unit conversion and then read by hand (30 distinct contexts):
+
+| What was refused | Claims | Active / archived |
+| --- | --- | --- |
+| Wrong unit, or not a specification at all (page numbers, step numbers, wire and connector labels, a tire load index) | **259** | 115 / 144 |
+| **Correct**: rows under a header printing each unit several times side by side (`N*m` ×4 `kgf*cm` ×4 `ft.*lbf` ×4) | **26** | 26 / 0 |
+| **Correct**: tire pressures printed as one value with its alternates in brackets, under a bracketed three-unit header | **36** | 12 / 24 |
+| **Correct**: one garbled page printing the whole header twice | **12** | 2 / 10 |
+| **Correct**: a cell printed with no space before its unit | **1** | 1 / 0 |
+
+So 75 correct claims are lost for 259 bad ones stopped. The 26 matter most: they sit on **two active
+specification pages for this car's engine and air conditioning** (documents 852 and 88), among them the
+whole intake/exhaust torque table, where every wrong-unit claim verified before too.
+
+### The alternative: reading the repeated header
+
+A scratch-only variant collapsed a header whose every unit is repeated side by side the same number of
+times into one unit per group, then placed rows as N4-U does; everything else still failed closed.
+
+| | Refuse (this change) | Read the repeated header, refuse the rest |
+| --- | --- | --- |
+| Bad claims still accepted | 0 of 259 | **0 of 259** |
+| Correct claims lost | 75 | **49** (all 26 recovered) |
+| Rows newly read | — | 11, in 2 chunks; 10 agree with unit conversion, the other is the page's own rounding |
+
+It is feasible and small, and nothing in this library contradicts it. Its risk is a real table with two
+columns per unit whose row omits half its cells; none was found. The tire, garbled, and glued layouts have
+no safe reading by position.
+
+**Decided 2026-12-25: read it** (owner). As shipped (`collapseRepeatedUnits`) it is narrower than the scratch
+variant: the header must name **three or more** different units. Under `N*m N*m ft.*lbf ft.*lbf`, a row of two
+numbers may be the two N·m columns with the others empty, so it stays refused, as do units repeated unevenly,
+a whole header printed twice, and a row with a number for every printed column. The snapshot had been deleted,
+so the shipped code was **not re-run on the library**; it places a subset of what the variant placed, and both
+real pages print three units (`N*m kgf*cm ft.*lbf`), so the variant's figures above should carry over: 26
+correct claims recovered, 49 lost, no wrong one accepted. With the reading, a claim under such a header can
+verify again that the refusal-only commit before it refused; against `b8e9ac8` the change still only rejects.
+The remaining risk is a table with two columns for each of three units and a row filling exactly three cells.
+
+### What this does not establish
+
+- How often a model writes such a claim. None of the 250 saved verdicts was one, in either direction.
+- The claims are generated ("The <row label> torque is V U"), so the counts compare layouts, not answer quality.
+- Still judged as before: a number printed **before** the header, a header whose units are separated by words
+  or commas (`N*m, or ft.*lbf`), and any quote with a single-unit header.
+- Mutation check: each of seven guards fails at least one test when removed. The row check's guard failed
+  none at first, so a row was added: a value readable only in another part's row.
+- Probe outputs quote real manual text and stayed in the session scratch folder; the snapshot was deleted.
+
+## 2026-12-26 — N4-CC: every part a compound claim gives a figure to must be in the quote
+
+**Kind:** Ask verifier change, offline only. No paid run and no model call. Base `0d107ac`.
+
+### The problem
+
+The subject check reads one part per claim. The row check (S1) already refused a claim whose figures sit in
+two rows of the quote, so the gap left was narrower than the roadmap said: a claim naming two parts that both
+lean on **one** printed row. Invented example: against "Oil pan drain plug torque 41 N*m (30 ft.*lbf)", the
+claim "drain plug to 41 N*m and oil filter cap to 30 ft-lbf" verified. So did a repeated figure, the two ends
+of a range, two tightening steps, a test temperature filed under another part, and two names joined over one
+figure.
+
+### Options compared
+
+40 invented claims (29 must be refused, 11 must be accepted); options A–C were scratch prototypes.
+
+| | Wrong accepted | Correct refused | Newly refused, of 137 accepted real claims | Newly refused, of 1,360 accepted page sentences |
+| --- | --- | --- | --- | --- |
+| Before | 17 | 2 | — | — |
+| A: refuse every two-part claim | 3 | 5 | 0 | 239 |
+| **B: check every named part (chosen)** | 3 | 2 | 0 | 12 |
+| C: split and check each figure | 3 | 0 | not run | not run |
+
+C also **accepts** claims refused today (two parts, two rows, correctly paired). The captures hold no such
+claim, so the extra acceptance had no measured benefit. **Decided 2026-12-26: B** (owner).
+
+### What shipped
+
+`checkClaimParts` runs last in `verifyEvidence`, so it can only add rejections. Reasons are
+`subject_mismatch` (`part_not_in_quote`) and `row_mismatch` (`part_not_in_row`). It differs from the
+prototype in three ways, each found by probing beyond the 40 cases and pinned in the oracle:
+
+- "drain" and "fill" stay in a part's name (the prototype reduced a drain plug and a fill plug to "plug").
+- Value words standing alone ("no more than", "a high of", "in metric units") are not parts.
+- Joined names are read from the claim's opening phrase. The prototype needed a word like "torque" after
+  them, so "Both the filter cap and the drain plug are tightened to 41 N*m" still verified against a quote
+  naming only the drain plug. A comma alone is not a list: reading it as one refused six correct
+  table-column claims ("For the sedan, the front ride height …"), which the existing controls caught.
+
+### Measured with the shipped code (old = `0d107ac`)
+
+| Probe | Claims | Accepted before | Newly refused | Newly accepted |
+| --- | --- | --- | --- | --- |
+| Six saved Ask captures, full verifier | 190 | 137 | **0** | 0 |
+| Active-library sentences with a unit-bearing figure, each quoting itself (copy of the 2026-12-10 backup database) | 2,099 | 1,360 | **12** | 0 |
+| The 40 invented claims: wrong accepted / correct refused | 40 | 17 / 2 | now 3 / 2 | — |
+
+The 12 were read by hand: 11 are garbled text from scanned wiring diagrams and one is a printed page header.
+None is a specification a reader would ask for.
+
+### What this does not establish
+
+- How often a model writes such a claim. None of the 190 did, so the change closes a rare gap.
+- The 3 still accepted add a part with no figure of its own ("the same as the filter cap", "… must be
+  replaced", "… and replace the gasket"). Two are pinned as `todo` oracle rows (`cc-limit-*`).
+- Conditions are read over the whole claim, not per part: "the front pad minimum thickness is 1.0 mm and the
+  front pad thickness is 0.04 in." still verifies. Also pinned (`cc-limit-condition-dropped-second`).
+- The invented claims were written with this check in mind; they show the shapes covered, not a rate.
+- A correct claim can be refused when it adds an unlisted word after a figure that the quote does not print,
+  or splits a shared name the page prints once ("the left and the right caliper bolts" against "caliper
+  bolt (left and right)").

@@ -866,8 +866,8 @@ function sameUnit(left, right) {
  * manual's figure beside the claim (owner decision D1) from the very comparison
  * that verified it, so the figure shown can never be one this check did not use.
  */
-function printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells) {
-  const [first] = evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells);
+function printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff) {
+  const [first] = evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff);
 
   return first ? first.printed : null;
 }
@@ -878,9 +878,12 @@ function printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitC
  * all, because a figure printed in two rows of a table may be the right figure
  * in either one (see checkClaimRow).
  *
+ * `unitCells` is unitTableNumbers' reading of the evidence, and `cutOff`, when
+ * given, cutOffUnits' reading of the cited chunk.
+ *
  * @returns {Array<{ printed: string, index: number }>}
  */
-function evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells) {
+function evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff = null) {
   if (!Number.isFinite(spec.value)) {
     return [];
   }
@@ -938,24 +941,29 @@ function evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, u
   // A number that sits in a unit-header table's row is printed in its own
   // column's unit and no other (N4-U, unitColumnCells): "37 377 27" under
   // "N*m kgf*cm ft.*lbf" prints 37 N*m, never 37 ft-lbf or 377 N*m. A number
-  // no cell holds is judged as before.
-  // A fuse rating or a gear position cut off a quote ("10 A", "2 L") is set
-  // aside for a claim of another kind, as comparableSpecs sets it aside above.
-  const cellAt = (index) =>
-    unitCells.find(
-      (cell) =>
-        index >= cell.start &&
-        index < cell.end &&
-        !(cell.cut && isCurrentSymbol(cell.unit) && !findCurrentUnit(spec.unit)) &&
-        !(cell.cut && isVolumeSymbol(cell.unit) && !isVolumeClaim)
-    );
+  // under such a header that cannot be placed is printed in no unit at all
+  // (N4-U9): its cell's unit is null and it supports no claim. A number no cell
+  // holds is not under a header of several units and is judged as before.
+  const cellAt = (index) => unitCells.find((cell) => index >= cell.start && index < cell.end);
+  // The units the chunk prints after a cut quote's last number (cutOffUnits).
+  // A fuse rating or a gear position ("10 A", "2 L") is set aside for a claim of
+  // another kind, as comparableSpecs sets it aside above.
+  const cutUnits = (cutOff?.units ?? []).filter(
+    (unit) =>
+      !(isCurrentSymbol(unit) && !findCurrentUnit(spec.unit)) && !(isVolumeSymbol(unit) && !isVolumeClaim)
+  );
 
   return evidenceNumbers
     .filter((candidate) => candidate.value === spec.value)
     .filter((candidate) => {
+      if (cutUnits.length && candidate.index === cutOff.index) {
+        if (cutUnits.some((unit) => !sameUnit(unit, spec.unit))) return false;
+        if (cutOff.everyPlacement) return true;
+      }
+
       const cell = cellAt(candidate.index);
 
-      return !cell || sameUnit(cell.unit, spec.unit);
+      return !cell || (cell.unit !== null && sameUnit(cell.unit, spec.unit));
     })
     .map(({ raw, index }) => ({ printed: raw, index }));
 }
@@ -994,10 +1002,14 @@ function headerUnitsIn(text) {
 // between them, then, up to the next such run, rows whose numbers stand one
 // space-separated run apiece. A run of exactly as many bare numbers as the
 // header has units is a row, and its i-th number is printed in the i-th unit.
+// A header repeating each unit side by side counts as one of each
+// (collapseRepeatedUnits).
 // Anything else -- a row printing fewer or more numbers (an omitted column, a
 // footnoted extra cell, a label ending in a number), two rows with no label
-// between them, a range or a unit-bearing figure among the cells -- places no
-// cell at all, so those numbers are judged exactly as before. Reading a cell
+// between them, a range or a unit-bearing figure among the cells -- cannot be
+// placed, and its numbers verify in NO header unit (N4-U9, owner decision
+// 2026-12-11: fail closed where a row's attribution is not reliable). So a
+// correct claim on such a row is refused with the wrong ones. Either reading
 // only ever REMOVES candidate printings of a figure, never adds one.
 const UNIT_HEADER_GAP_REGEX = /^[\s()[\]]*$/;
 const TABLE_CELL_GAP_REGEX = /^[ \t\u00a0]+$/;
@@ -1012,6 +1024,53 @@ const TABLE_CELL_JOINER_REGEX = /^\s*(?:[-–—~/±+]|\+\s*\/\s*-?|to|and|or)\s
  * @param {string} text
  */
 export function unitColumnCells(text) {
+  return unitTableNumbers(text).filter((cell) => cell.unit !== null);
+}
+
+/**
+ * A header whose every unit is repeated side by side the same number of times
+ * ("N*m N*m kgf*cm kgf*cm ft.*lbf ft.*lbf": one merged cell per unit in the
+ * page's text layer), as one unit per group; any other run unchanged. Each
+ * group keeps its LAST unit, so the run still ends where the header does.
+ *
+ * Only for three or more different units. Under "N*m N*m ft.*lbf ft.*lbf" a row
+ * of two numbers may as well be the two N*m columns with the others left empty.
+ *
+ * @template {{ unit: string }} T
+ * @param {T[]} run
+ * @returns {T[]}
+ */
+function collapseRepeatedUnits(run) {
+  /** @type {T[][]} */
+  const groups = [];
+
+  for (const unit of run) {
+    const group = groups[groups.length - 1];
+
+    if (group && sameUnit(group[0].unit, unit.unit)) {
+      group.push(unit);
+    } else {
+      groups.push([unit]);
+    }
+  }
+
+  const evenly = groups.every((group) => group.length === groups[0].length);
+
+  return groups.length >= 3 && evenly ? groups.map((group) => group[group.length - 1]) : run;
+}
+
+/**
+ * Every number printed after a header of several units: the ones unitColumnCells
+ * places, with their unit, and the rest with `unit: null` (N4-U9). A number
+ * before the first such header is not under it and is not listed; one after a
+ * later lone header unit is listed, because the rows there are no longer known
+ * to sit under either header. A header naming one unit twice ("N*m N*m") is not
+ * a header of several units: whatever its columns are, their unit is not in doubt.
+ *
+ * @param {string} text
+ * @returns {Array<{ raw: string, value: number, start: number, end: number, unit: string | null }>}
+ */
+function unitTableNumbers(text) {
   const source = String(text || "");
   const units = [
     ...[...source.matchAll(SPELLED_HEADER_UNIT_REGEX)].map((match) => ({
@@ -1042,7 +1101,13 @@ export function unitColumnCells(text) {
     }
   }
 
-  const headers = runs.filter(
+  const severalUnits = runs.find((run) => run.some((unit) => !sameUnit(unit.unit, run[0].unit)));
+
+  if (!severalUnits) {
+    return [];
+  }
+
+  const headers = runs.map(collapseRepeatedUnits).filter(
     (run) =>
       run.length >= 2 &&
       run.every((unit, index) => run.slice(index + 1).every((other) => !sameUnit(unit.unit, other.unit)))
@@ -1051,9 +1116,9 @@ export function unitColumnCells(text) {
   // Only a whole bare-number token can be a cell: the "15" and "89" inside a
   // tire size ("P185/65R15 88S") are pieces of a name. Leaving them out keeps
   // their text between the numbers around them, so it also breaks any run.
-  const numbers = signedNumbers(source).filter(
-    (number) => Number.isFinite(number.value) && tokenAt(source, number.index) === number.raw
-  );
+  const everyNumber = allNumbersIn(source);
+  const numbers = everyNumber.filter((number) => tokenAt(source, number.index) === number.raw);
+  /** @type {Array<{ raw: string, value: number, start: number, end: number, unit: string | null }>} */
   const cells = [];
 
   for (const header of headers) {
@@ -1104,25 +1169,42 @@ export function unitColumnCells(text) {
     }
   }
 
+  const placed = new Set(cells.map((cell) => cell.start));
+  const tableStart = severalUnits[severalUnits.length - 1].end;
+
+  for (const number of everyNumber) {
+    if (number.index >= tableStart && !placed.has(number.index)) {
+      cells.push({
+        raw: number.raw,
+        value: number.value,
+        start: number.index,
+        end: number.index + number.raw.length,
+        unit: null,
+      });
+    }
+  }
+
   return cells;
 }
 
 /**
- * The unit the cited CHUNK prints right after the quote's last number, when the
- * quote stops before it: "Trim bracket x Panel 4.0 41 35" cut from "... 4.0 41 35
+ * The units the cited CHUNK prints right after the quote's last number, when the
+ * quote stops before them: "Trim bracket x Panel 4.0 41 35" cut from "... 4.0 41 35
  * in.*lbf". That number is printed in that unit, whatever column header sits
  * above it -- small torques print their last cell in in.*lbf under an ft.*lbf
  * header, so the cut quote read as "35 ft-lbf", about twelve times the torque.
  *
  * Only a quote's last number can lose its unit to the cut. The quote is placed
  * as chunkApartFigures places it (whitespace- and case-insensitive, on token
- * boundaries), and, as there, the unit counts only when EVERY placement prints
- * one, the same one. Returned as a cell in the quote's positions, or null.
+ * boundaries). When it is printed more than once, a unit ANY placement prints
+ * can refuse a claim in another unit (N4-U9), but only a unit every placement
+ * prints (`everyPlacement`) overrides the number's column.
  *
  * @param {string} quoteText
  * @param {string} chunkText
+ * @returns {{ index: number, units: string[], everyPlacement: boolean } | null}
  */
-function cutOffUnitCell(quoteText, chunkText) {
+function cutOffUnits(quoteText, chunkText) {
   const quote = String(quoteText || "");
   const last = signedNumbers(quote).at(-1);
 
@@ -1141,8 +1223,9 @@ function cutOffUnitCell(quoteText, chunkText) {
 
   const cased = shown.length === haystack.length ? shown : haystack;
   const lastNumber = String(last.raw).replace(/\s+/g, " ");
-  /** @type {string | null | undefined} */
-  let unit;
+  /** @type {string[]} */
+  const units = [];
+  let everyPlacement = true;
 
   for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
     if (!startsOnBoundary(haystack, at, needle) || !endsOnBoundary(haystack, at + needle.length, needle)) {
@@ -1156,18 +1239,15 @@ function cutOffUnitCell(quoteText, chunkText) {
     const spec = readSpecs(window).find(
       (candidate) => candidate.value === last.value && window.indexOf(candidate.printed) === 0
     );
-    const found = spec && spec.printed.length > lastNumber.length ? spec.unit : null;
 
-    if (unit === undefined) {
-      unit = found;
-    } else if (unit !== found) {
-      unit = null;
+    if (spec && spec.printed.length > lastNumber.length) {
+      units.push(spec.unit);
+    } else {
+      everyPlacement = false;
     }
-
-    if (unit === null) break;
   }
 
-  return unit ? { raw: last.raw, value: last.value, start: last.index, end: last.index + last.raw.length, unit } : null;
+  return units.length ? { index: last.index, units, everyPlacement } : null;
 }
 
 /** All numbers appearing anywhere in the evidence text, unit or not, signed. */
@@ -1192,7 +1272,7 @@ function collapseGrade(text) {
  * range usually match one printed range).
  *
  * `chunkText`, when given, is the cited chunk: a last number whose unit the
- * quote cut off is printed in that unit (cutOffUnitCell). It only ever adds
+ * quote cut off is printed in that unit (cutOffUnits). It only ever adds
  * rejections.
  *
  * @returns {{ unsupported: string[], printedFigures: string[] }}
@@ -1208,8 +1288,8 @@ function matchClaimNumbers(claimText, evidenceText, chunkText) {
   const evidenceSpecs = readSpecs(evidenceText);
   const headerUnits = headerUnitsIn(evidenceText);
   // A number the chunk prints with the unit the quote cut off is read first.
-  const cutOff = cutOffUnitCell(evidenceText, chunkText);
-  const unitCells = [...(cutOff ? [{ ...cutOff, cut: true }] : []), ...unitColumnCells(evidenceText)];
+  const cutOff = cutOffUnits(evidenceText, chunkText);
+  const unitCells = unitTableNumbers(evidenceText);
   const unsupported = [];
   const printedFigures = [];
 
@@ -1232,7 +1312,7 @@ function matchClaimNumbers(claimText, evidenceText, chunkText) {
 
       printed = evidenceGrade.printed;
     } else {
-      printed = printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells);
+      printed = printedSpecFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff);
 
       if (printed === null) {
         unsupported.push(spec.raw);
@@ -2390,7 +2470,7 @@ export function quoteRows(text) {
 }
 
 /** Where the evidence prints one claimed figure, by position. */
-function claimFigurePositions(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells) {
+function claimFigurePositions(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff = null) {
   if (spec.unit === "viscosity") {
     const grade = collapseGrade(spec.raw);
 
@@ -2399,7 +2479,7 @@ function claimFigurePositions(spec, evidenceNumbers, evidenceSpecs, headerUnits,
       .map(({ index }) => index);
   }
 
-  return evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells).map(({ index }) => index);
+  return evidenceMatchesFor(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff).map(({ index }) => index);
 }
 
 /** Subject tokens of a label, without the column-header units it carries. */
@@ -2616,7 +2696,7 @@ function rowsHoldingFigures(specs, rows, evidence) {
   const evidenceNumbers = allNumbersIn(evidence);
   const evidenceSpecs = readSpecs(evidence);
   const headerUnits = headerUnitsIn(evidence);
-  const unitCells = unitColumnCells(evidence);
+  const unitCells = unitTableNumbers(evidence);
   const rowOf = (index) => rows.findIndex((row) => index >= row.start && index < row.end);
   const figureRows = specs.map(
     (spec) =>
@@ -3035,7 +3115,7 @@ function columnReading(rows, index, specs, evidence, sourceRows, sourceText) {
   const evidenceNumbers = allNumbersIn(evidence);
   const evidenceSpecs = readSpecs(evidence);
   const headerUnits = headerUnitsIn(evidence);
-  const unitCells = unitColumnCells(evidence);
+  const unitCells = unitTableNumbers(evidence);
   const cellAt = (position) =>
     quoteCells.findIndex(([start, end]) => position >= start && position < end);
   /** @type {Set<number> | null} */
@@ -3456,6 +3536,173 @@ export function redactSpecNumbers(text) {
  */
 const MIN_QUOTE_WORDS_WITHOUT_SPEC = 3;
 
+// ---------------------------------------------------------------------------
+// Compound claims (N4-CC)
+// ---------------------------------------------------------------------------
+//
+// The subject check reads ONE part per claim. "Drain plug to 41 N*m and filter
+// cap to 30 ft-lbf" therefore verified against a quote printing only the drain
+// plug's "41 N*m (30 ft.*lbf)": both figures sit in one row, and nothing asked
+// whether the quote names a filter cap. This check reads every part the claim
+// gives a figure to, and asks that of each. It runs last and only ever rejects.
+
+// Words of a claim's label that are not part names. "drain" and "fill" are
+// deliberately absent, though the row check skips them: without them a "drain
+// plug" and a "fill plug" are both just a "plug".
+const CLAIM_FILLER_WORDS = new Set(
+  [
+    ...["a", "an", "the", "it", "its", "which", "that", "each", "both", "same", "another", "other"],
+    ...["is", "are", "was", "be", "been", "being", "has", "have", "should", "must"],
+    ...["and", "or", "but", "then", "while", "when", "also", "not", "than", "respectively"],
+    ...["for", "to", "at", "of", "on", "in", "by", "from", "with", "as", "per", "up", "until"],
+    ...["between", "after", "before", "during", "about", "approximately", "equal", "equivalent"],
+    ...["next", "final", "finally", "first", "second", "third", "pass", "step", "stage"],
+    ...["using", "use", "inflate", "measured", "reading", "more", "less"],
+    ...["tighten", "tightened", "tightening", "torque", "replace", "replacement", "change"],
+    ...["install", "remove", "check", "inspect", "item", "condition", "specified"],
+    ...["specification", "standard", "value", "part", "voltage", "resistance", "speed"],
+    ...["temperature", "current"],
+    ...SPEC_SUBJECT_NOUNS,
+  ].map((word) => normalizeSubjectToken(word))
+);
+
+// Words that describe a value when they stand alone ("no more than 14 V", "a
+// high of 14 V", "in metric units") but tell parts apart inside a name ("high
+// pressure hose"). They never make a part by themselves, and are never dropped.
+const CLAIM_VALUE_WORDS = new Set(
+  ["no", "least", "most", "low", "high", "metric", "imperial", "unit", "units"].map((word) =>
+    normalizeSubjectToken(word)
+  )
+);
+
+const CLAIM_SEGMENT_BREAK = /[.;,:()]|\s(?:and|or|but|while|whereas|then|when|with)\s/i;
+
+// Parts named together before one figure: "Both the filter cap and the drain
+// plug are 41 N*m". They are read from the claim's opening phrase, up to its
+// verb, and split only where another "the" follows, so "the nut and bolt" stays
+// one name. A comma alone is not a list ("For the sedan, the front height"), and
+// an opening condition ("When the fan and the lights are off, ...") names none.
+const OPENING_PHRASE_END =
+  /[.;:(]|\s(?:is|are|was|were|has|have|should|must|needs?|requires?|gets?|takes?)\s/i;
+const JOINED_PARTS_REGEX = /\s(?:and|or)\s+the\s/i;
+const JOINED_PARTS_BREAK = /(?:\s*,)?\s+(?:and|or)\s+(?=the\s)|\s*,\s*(?=the\s)/i;
+const OPENING_CONDITION_REGEX =
+  /^\s*(?:when|while|with|without|if|after|before|during|once|at|using|in|on)\s/i;
+
+// "... and 41 N*m for the filter cap": a part named after the last figure.
+const PART_AFTER_FIGURE_REGEX = /^\)?\s+(?:for|on)\s+the\s+([^.;,:]+)/i;
+
+/** The part a piece of a claim names, as subject tokens, or [] when it names none. */
+function claimedPart(text) {
+  const tokens = labelTokens(text).filter(Boolean);
+  const isFiller = (token) => CLAIM_FILLER_WORDS.has(token);
+  const start = tokens.findIndex((token) => !isFiller(token));
+  const part =
+    start < 0 ? [] : tokens.slice(start, tokens.findLastIndex((token) => !isFiller(token)) + 1);
+
+  // A condition ("when cold"), a value word, or a count alone is not a part.
+  return part.some(
+    (token) =>
+      !isFiller(token) &&
+      !CLAIM_VALUE_WORDS.has(token) &&
+      !ROW_CONDITION_WORDS.has(token) &&
+      !/^\d/.test(token)
+  )
+    ? part
+    : [];
+}
+
+/**
+ * Every part a claim gives a figure to, with the claim row (quoteRows) it
+ * belongs to. Empty when the claim names a single part, however many figures it
+ * states: both units, a range, or two tightening steps are one part's.
+ *
+ * @returns {Array<{ row: number, part: string[] }>}
+ */
+function claimedParts(claimText) {
+  const source = String(claimText || "");
+  const rows = quoteRows(source);
+  const parts = [];
+  const add = (row, text) => {
+    const part = claimedPart(text);
+
+    if (part.length) {
+      parts.push({ row, part });
+    }
+  };
+
+  if (!rows.length) {
+    return parts;
+  }
+
+  const phrase = rows[0].label.split(OPENING_PHRASE_END)[0];
+  const opening = /^\s*for\s/i.test(phrase) ? phrase.split(",")[0] : phrase;
+
+  if (JOINED_PARTS_REGEX.test(opening) && !OPENING_CONDITION_REGEX.test(opening)) {
+    opening.split(JOINED_PARTS_BREAK).forEach((name) => add(0, name.split(",")[0]));
+  }
+
+  if (rows.length < 2) {
+    return parts;
+  }
+
+  const lastRow = rows.length - 1;
+
+  rows.slice(1).forEach((row, index) => {
+    row.label.split(CLAIM_SEGMENT_BREAK).forEach((segment) => add(index + 1, segment));
+  });
+
+  const after = source.slice(rows[lastRow].end).match(PART_AFTER_FIGURE_REGEX);
+
+  if (after) {
+    add(lastRow, after[1].split(CLAIM_SEGMENT_BREAK)[0]);
+  }
+
+  // Once a later figure has a part of its own, the first figure's part needs
+  // checking too: the subject check may have read only the later one.
+  if (parts.some(({ row }) => row > 0)) {
+    add(0, rows[0].label.split(CLAIM_SEGMENT_BREAK).filter((text) => text.trim()).at(-1) || "");
+  }
+
+  return parts;
+}
+
+/**
+ * Compound-claim check: the quote must name EVERY part the claim gives a figure
+ * to, and where it prints several rows, a row naming that part must print that
+ * part's figure.
+ *
+ * Lexical like the checks before it. It does not see a second part with no
+ * figure of its own ("... and replace the gasket", "the same as the filter
+ * cap"); those are a documented limit.
+ *
+ * @returns {{ grounded: boolean, checked: boolean, detail: "" | "part_not_in_quote" | "part_not_in_row", part: string }}
+ */
+export function checkClaimParts(claimText, evidenceText) {
+  const evidence = String(evidenceText || "");
+  const parts = extractSpecNumbers(claimText).length ? claimedParts(claimText) : [];
+  const claimRows = quoteRows(claimText);
+  const rows = quoteRows(evidence);
+
+  for (const { row, part } of parts) {
+    const fail = (detail) => ({ grounded: false, checked: true, detail, part: part.join(" ") });
+
+    if (!textNamesSubject(evidence, part)) {
+      return fail("part_not_in_quote");
+    }
+
+    if (rows.length > 1) {
+      const holding = rowsHoldingFigures(extractSpecNumbers(claimRows[row].values), rows, evidence);
+
+      if (!holding.some((index) => rowNamesSubject(rows, index, part, claimText))) {
+        return fail("part_not_in_row");
+      }
+    }
+  }
+
+  return { grounded: true, checked: parts.length > 0, detail: "", part: "" };
+}
+
 /** Words in a quote: whitespace-separated pieces holding a letter or digit. */
 function quoteWordCount(quote) {
   return String(quote || "")
@@ -3514,10 +3761,10 @@ function claimChunkPlacements(claimText, evidenceText, chunkText) {
   const evidenceNumbers = allNumbersIn(evidence);
   const evidenceSpecs = readSpecs(evidence);
   const headerUnits = headerUnitsIn(evidence);
-  const cutOff = cutOffUnitCell(evidence, chunkText);
-  const unitCells = [...(cutOff ? [{ ...cutOff, cut: true }] : []), ...unitColumnCells(evidence)];
+  const cutOff = cutOffUnits(evidence, chunkText);
+  const unitCells = unitTableNumbers(evidence);
   let figureOffsets = specs.flatMap((spec) =>
-    claimFigurePositions(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells)
+    claimFigurePositions(spec, evidenceNumbers, evidenceSpecs, headerUnits, unitCells, cutOff)
   );
 
   const rows = quoteRows(evidence);
@@ -3755,6 +4002,27 @@ export function verifyEvidence(validated, chunks, { applicabilityProfile = EMPTY
       });
       gaps.push(
         `Unverified (the cited table prints that figure in another row or condition): ${gapClaimText(
+          claim.claim,
+          claim.evidenceQuote,
+          mapped.chunk.chunkText
+        )}`
+      );
+      continue;
+    }
+
+    // A claim giving figures to two parts must have both in the quote (N4-CC).
+    const parts = checkClaimParts(claim.claim, claim.evidenceQuote);
+
+    if (!parts.grounded) {
+      rejected.push({
+        ...origin,
+        claim: claim.claim,
+        reason: parts.detail === "part_not_in_row" ? "row_mismatch" : "subject_mismatch",
+        detail: parts.detail,
+        subject: parts.part,
+      });
+      gaps.push(
+        `Unverified (the cited text does not give that figure for every part named): ${gapClaimText(
           claim.claim,
           claim.evidenceQuote,
           mapped.chunk.chunkText

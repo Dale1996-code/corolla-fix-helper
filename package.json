@@ -26,6 +26,7 @@
     "eval:planner:survey": "npm --prefix server run eval:planner:survey --",
     "backfill:applicability": "npm --prefix server run backfill:applicability --",
     "recover:zero-chunks": "npm --prefix server run recover:zero-chunks --",
+    "library:archive": "npm --prefix server run library:archive --",
     "analyze:ocr-quality": "npm --prefix server run analyze:ocr-quality --",
     "eval:retrieval": "npm --prefix server run eval:retrieval",
     "eval:rerank": "npm --prefix server run eval:rerank",

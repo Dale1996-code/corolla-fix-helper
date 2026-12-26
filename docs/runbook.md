@@ -183,10 +183,11 @@ The database is one file: `DATABASE_FILE` (default `server/data/corolla-fix-help
 
 ### Backup export fails
 
-Backup export streams a `tar.gz` from Settings. If it 500s:
+Backup export streams a `tar.gz` from Settings. The app builds the archive itself (`server/src/services/backupArchive.js`); it does not need a system `tar`.
 
-1. The backend terminal logs the tar failure detail.
-2. `tar` must be available to the backend process. On Windows the code deliberately resolves the native `%SystemRoot%\System32\tar.exe` (`server/src/services/tarExecutable.js`) — reuse that helper in any new code rather than spawning bare `tar`.
+1. If it answers 500 before the download starts, the backend terminal logs `Backup export failed: …` with the reason (a missing database, a link or special file in the uploads folder, a file name Windows cannot hold).
+2. If the download is cut off partway, the terminal logs the reason the same way. A cut-off download is never recorded as the last backup.
+3. `npm run backup -- "<folder>"` makes the same archive from the command line, test-restores it, and prints a specific message for each failure (see `docs/backup-restore.md`).
 
 ## Backup, Restore, and Rollback
 

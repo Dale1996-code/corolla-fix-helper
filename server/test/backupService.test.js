@@ -5,6 +5,9 @@ import path from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 
+import { createAppDatabase } from "./fixtures/appDatabase.js";
+
+import { extractTarGz } from "../src/services/backupArchive.js";
 import {
   BackupValidationError,
   SQLITE_HEADER,
@@ -33,13 +36,9 @@ function fakeSqliteFile(filePath, payload) {
 // existing byte-content assertions (e.g. /RESTORED-DB/) still match the file.
 function realSqliteFile(filePath, payload) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  createAppDatabase(filePath);
   const db = new DatabaseSync(filePath);
-  db.exec(`
-    CREATE TABLE documents (id INTEGER PRIMARY KEY);
-    CREATE TABLE symptoms (id INTEGER PRIMARY KEY);
-    CREATE TABLE procedures (id INTEGER PRIMARY KEY);
-    CREATE TABLE backup_marker (label TEXT);
-  `);
+  db.exec("CREATE TABLE backup_marker (label TEXT);");
   db.prepare("INSERT INTO backup_marker (label) VALUES (?)").run(payload);
   db.close();
 }
@@ -265,24 +264,17 @@ test("createBackupArchive captures rows still held in the WAL sidecar", async ()
     "test setup invalid: WAL row already checkpointed into the main file"
   );
 
-  // Capture the staged database the archive step would tar up.
-  let stagedDatabaseFile = null;
-  const createArchive = async (stagingDir) => {
-    const databaseDir = path.join(stagingDir, "database");
-    const [name] = fs.readdirSync(databaseDir);
-    stagedDatabaseFile = path.join(tempRoot, "verify.db");
-    fs.copyFileSync(path.join(databaseDir, name), stagedDatabaseFile);
-  };
-
-  await createBackupArchive({
-    databaseFile,
-    uploadsDir,
-    outFile: path.join(tempRoot, "backup.tar.gz"),
-    createArchive,
-    db,
-  });
+  // Make a real archive through the live connection, then read the database
+  // back out of it.
+  const archivePath = path.join(tempRoot, "backup.tar.gz");
+  await createBackupArchive({ databaseFile, uploadsDir, outFile: archivePath, db });
 
   db.close();
+
+  const extractedDir = path.join(tempRoot, "extracted");
+  fs.mkdirSync(extractedDir);
+  await extractTarGz({ archivePath, destDir: extractedDir });
+  const stagedDatabaseFile = path.join(extractedDir, "database", "app.db");
 
   // The exported snapshot must contain both the checkpointed row and the
   // WAL-only row.
@@ -563,11 +555,12 @@ test("restoreBackup changes nothing when copying the backup's uploads fails", as
   // staged beside the live folder before anything live is moved.
   const brokenFs = {
     ...fs,
-    cpSync(source, destination, options) {
-      if (source.includes("corolla-fix-helper-restore-")) {
+    copyFileSync(source, destination, mode) {
+      // Only the uploads copy (into the staged uploads folder), not the database copy.
+      if (source.includes("corolla-fix-helper-restore-") && path.basename(path.dirname(destination)).includes(".restore-")) {
         throw new Error("simulated copy failure");
       }
-      return fs.cpSync(source, destination, options);
+      return fs.copyFileSync(source, destination, mode);
     },
   };
 
@@ -689,4 +682,131 @@ test("restoreBackup refuses a database file inside the uploads folder", async ()
 
   assert.match(fs.readFileSync(databaseFile, "latin1"), /ORIGINAL-DB/);
   assert.deepEqual(fs.readdirSync(uploadsDir), ["app.db"]);
+});
+
+test("restoreBackup compares the staged copy with what it validated, even when the extractor reports no file list", async () => {
+  const install = setupLiveInstallWithPdfs();
+  // An extractor that returns nothing makes restore hash the unpacked tree
+  // itself. A PDF changed between that check and the staging copy must still
+  // be caught, so the staged copy is compared with the hashes validation used.
+  const changing = {
+    ...fs,
+    copyFileSync(source, destination, mode) {
+      // The unpacked PDF changes just before it is copied into the staged folder.
+      if (
+        path.basename(path.dirname(String(destination))).startsWith(`${path.basename(install.uploadsDir)}.restore-`) &&
+        path.basename(String(source)) === "backup-only.pdf"
+      ) {
+        fs.writeFileSync(String(source), "CHANGED AFTER VALIDATION");
+      }
+
+      return fs.copyFileSync(source, destination, mode);
+    },
+  };
+
+  await assert.rejects(
+    restoreBackup({
+      archivePath: install.archivePath,
+      databaseFile: install.databaseFile,
+      uploadsDir: install.uploadsDir,
+      fs: changing,
+      extractArchive: install.extractArchive,
+    }),
+    (error) => {
+      assert.equal(error.outcome, "failed_before_change");
+      assert.match(error.message, /changed while the restore ran/);
+      return true;
+    }
+  );
+
+  // The staged copy of the changed PDF does not hold the backup's bytes, so
+  // cleanup keeps it (it never deletes bytes the backup does not hold); the
+  // restore's other copies are gone.
+  const parent = path.dirname(install.uploadsDir);
+  const leftover = fs.readdirSync(parent).filter((name) => name.startsWith("uploads.restore-"));
+  assert.equal(leftover.length, 1);
+  assert.deepEqual(fs.readdirSync(path.join(parent, leftover[0])), ["backup-only.pdf"]);
+  assert.equal(fs.readFileSync(path.join(parent, leftover[0], "backup-only.pdf"), "utf8"), "CHANGED AFTER VALIDATION");
+  fs.rmSync(path.join(parent, leftover[0]), { recursive: true });
+
+  assertLiveInstallUntouched(install);
+});
+
+test("restoreBackup never renames over a file that appears at a live path during the swap", async () => {
+  const install = setupLiveInstallWithPdfs();
+  // Something (an app left running, say) recreates the database the moment
+  // the live one has been moved aside; the restored copy must not replace it.
+  const recreating = {
+    ...fs,
+    renameSync(from, to) {
+      fs.renameSync(from, to);
+
+      if (path.resolve(String(from)) === path.resolve(install.databaseFile)) {
+        fs.writeFileSync(install.databaseFile, "RECREATED-BY-ANOTHER-PROGRAM");
+      }
+    },
+  };
+
+  let failure;
+  await assert.rejects(
+    restoreBackup({
+      archivePath: install.archivePath,
+      databaseFile: install.databaseFile,
+      uploadsDir: install.uploadsDir,
+      fs: recreating,
+      extractArchive: install.extractArchive,
+    }),
+    (error) => {
+      failure = error;
+      assert.equal(error.outcome, "rollback_failed");
+      return true;
+    }
+  );
+
+  assert.equal(fs.readFileSync(install.databaseFile, "utf8"), "RECREATED-BY-ANOTHER-PROGRAM", "the other program's file was not replaced");
+  assert.ok(
+    fs.readFileSync(path.join(failure.snapshotDir, "database", "app.db")).equals(install.originalDatabaseBytes),
+    "the previous database is kept aside, and the error says where"
+  );
+  assert.deepEqual(fs.readdirSync(install.uploadsDir).sort(), [...LIVE_PDFS].sort(), "the uploads were moved back");
+});
+
+test("restoreBackup's rollback never renames over a link that appears at a live path", async () => {
+  const install = setupLiveInstallWithPdfs();
+  // A link to nothing appears where the database was: the swap stops before
+  // replacing it, and moving the previous database back must not replace it
+  // either (a check that follows the link would see nothing there).
+  const linking = {
+    ...fs,
+    renameSync(from, to) {
+      fs.renameSync(from, to);
+
+      if (path.resolve(String(from)) === path.resolve(install.databaseFile)) {
+        fs.symlinkSync(path.join(tempRoot, "missing-target"), install.databaseFile, "junction");
+      }
+    },
+  };
+
+  let failure;
+  await assert.rejects(
+    restoreBackup({
+      archivePath: install.archivePath,
+      databaseFile: install.databaseFile,
+      uploadsDir: install.uploadsDir,
+      fs: linking,
+      extractArchive: install.extractArchive,
+    }),
+    (error) => {
+      failure = error;
+      assert.equal(error.outcome, "rollback_failed");
+      return true;
+    }
+  );
+
+  assert.ok(fs.lstatSync(install.databaseFile).isSymbolicLink(), "the link was left where it appeared");
+  assert.ok(
+    fs.readFileSync(path.join(failure.snapshotDir, "database", "app.db")).equals(install.originalDatabaseBytes),
+    "the previous database is kept aside"
+  );
+  assert.equal(failure.unrestoredMoves.find((move) => move.holds === "previous")?.occupied, true, "the CLI is told the path is occupied");
 });

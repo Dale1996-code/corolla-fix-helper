@@ -131,7 +131,7 @@ Add a **new** numbered migration in `server/src/initDatabase.js` (`NNN_short_des
 - **Applied migrations** in `server/src/initDatabase.js` — add new ones instead; editing applied ones desyncs every existing database.
 - **Delete-cleanup paths** (`deleteDocument`, attachment cleanup in symptom/procedure/note deletes) — miss one related table and you orphan rows and files.
 - **The embedding version scheme** (`model@dimensions` in `config.js` / `chunkEmbeddingService.js`) — changing model or dimensions silently invalidates every stored embedding until a full re-backfill.
-- **`server/src/services/tarExecutable.js`** — on Windows it deliberately picks the native `System32\tar.exe`; spawning bare `tar` breaks backups.
+- **`server/src/services/backupArchive.js`** — the app's own `.tar.gz` writer and reader. It exists because Windows' `System32\tar.exe` crashes on Unicode file names; never swap it back for a spawned `tar`. Its reader is the restore's safety boundary (paths, links, sizes, duplicates).
 - **The SSE disconnect handling in `server/src/routes/repairPlan.js`** — the response-vs-request `"close"` distinction is subtle and load-bearing (the comment in the file explains why).
 - **`server/data/` and `server/uploads/`** — that's the user's real data. Don't commit it, don't script against it, don't delete it.
 - **`npm audit fix --force`** — jumps straight to the newest major version of whatever it touches instead of the smallest fix. Don't; upgrade deliberately and re-verify ([local-development.md](local-development.md)).

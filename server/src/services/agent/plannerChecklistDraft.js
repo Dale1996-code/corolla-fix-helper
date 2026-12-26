@@ -57,7 +57,7 @@ const NOT_FOUND_NOTICE =
 
 // A plan CAN verify tool and part requirements while verifying nothing about the
 // repair itself: the evidence contract counts required_tool / required_part as
-// technical claims, so such a run is `partial` or even `verified`, not
+// technical claims, so such a run is `partial` or even `facts_verified`, not
 // `not_found`.
 //
 // The notice above must not fire for it. Doing so wrote two contradictory
@@ -69,6 +69,20 @@ const REQUIREMENTS_ONLY_NOTICE =
 
 const PROVENANCE_NOTE =
   "Saved from a Repair Planner run. The statements below were copied from a page of your uploaded documents at the time the plan was built. That shows where each statement came from, not that it is the complete or correct step. They are reference material, not step-by-step repair instructions: open each cited page and read the full procedure before working on the vehicle.";
+
+// Written into every draft, whatever the evidence status. A checklist outlives
+// the page that built it, so the limit has to be saved with the statements: a
+// list of checked facts is not a complete procedure (PL-1).
+const PROCEDURE_NOTICE =
+  "Procedure completeness: not confirmed. The app cannot tell whether any steps are missing, so read the full procedure in your manuals before starting.";
+
+// The evidence status in the owner's words. The raw value never reaches a saved
+// record.
+const EVIDENCE_LABELS = {
+  facts_verified: "facts verified",
+  partial: "partly verified",
+  not_found: "not found in your documents",
+};
 
 function truncate(value, limit) {
   const text = String(value || "").replace(/\s+/g, " ").trim();
@@ -227,7 +241,7 @@ export function buildPlannerChecklistDraft({
     STATEMENT_CLAIM_KINDS.includes(claim.kind)
   );
 
-  const notes = [PROVENANCE_NOTE, ""];
+  const notes = [PROVENANCE_NOTE, "", PROCEDURE_NOTICE, ""];
 
   // Gated on the STATUS, never on "are there statements to print". Those are
   // different questions, and conflating them is what let a requirement-only plan
@@ -301,7 +315,7 @@ export function buildPlannerChecklistDraft({
     // A saved plan is always work not yet started. The owner can move it on from
     // the Checklists page like any other checklist.
     status: "planned",
-    description: `Saved from a Repair Planner run (evidence: ${evidenceStatus}).`,
+    description: `Saved from a Repair Planner run (${EVIDENCE_LABELS[evidenceStatus] || "not verified"}; procedure not confirmed).`,
     notes: notes.join("\n").trim(),
     items: tasks.map((task) => ({ text: truncate(task.title, MAX_DRAFT_TITLE_LENGTH) })),
     // The structured twin of the citations rendered into `notes` above. Saved as

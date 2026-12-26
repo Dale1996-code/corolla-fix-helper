@@ -2,6 +2,7 @@ import { config } from "../config.js";
 import { reserveAiCall } from "./aiUsageBudget.js";
 import { createRedactedOpenAiHttpError } from "./openAiResponsePayload.js";
 import { db } from "../database.js";
+import { ACTIVE_DOCUMENT_SQL, getLibraryGeneration } from "./documentArchiveService.js";
 
 // Same bound as the Responses calls in aiAnswerService. Ask embeds the question
 // before it can retrieve anything, so a stalled embedding request used to hold
@@ -89,7 +90,11 @@ export function clearChunkEmbeddingCache() {
 }
 
 export function loadChunkEmbeddingCache() {
-  const cacheKey = `${config.openAiEmbeddingVersion}:${embeddingByteLength()}`;
+  // The library generation moves on every archive, restore, and permanent
+  // delete, including one made by another process (the CLI while the app
+  // runs), so a warm cache can never keep serving an archived or deleted
+  // document's chunks.
+  const cacheKey = `${config.openAiEmbeddingVersion}:${embeddingByteLength()}:g${getLibraryGeneration(db)}`;
 
   if (chunkEmbeddingCache?.cacheKey === cacheKey) {
     return chunkEmbeddingCache.rows;
@@ -112,6 +117,7 @@ export function loadChunkEmbeddingCache() {
       WHERE document_chunks.embedding_version = ?
         AND document_chunks.embedding IS NOT NULL
         AND length(document_chunks.embedding) = ?
+        AND ${ACTIVE_DOCUMENT_SQL}
       ORDER BY document_chunks.id ASC
     `)
     .all(config.openAiEmbeddingVersion, embeddingByteLength());

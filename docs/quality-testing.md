@@ -246,8 +246,8 @@ judges every run in a capture and writes two files beside it: a per-run JSON, wh
 manuals and stays out of git, and an aggregates-only section for
 [`docs/evals/planner-baseline-log.md`](evals/planner-baseline-log.md). The first thing it prints
 is the critical-findings line; the second is the block that matters most: **verified or ready
-plans that lack essential confirmed facts**. A plan the planner labels `verified` and `ready` can
-still omit a figure the manual prints, and a run in a scenario with no confirmed essential fact is
+plans that lack essential confirmed facts**. A plan the planner labels `facts_verified` (`verified`, and even
+`ready`, in captures made before PL-1) can still omit a figure the manual prints, and a run in a scenario with no confirmed essential fact is
 reported as *not assessable*, never as complete. The report refuses to print if any confirmed fact
 fails to land in exactly one outcome (I-7), or if the capture could not be read in full. It
 measures; it sets no pass or fail target, and nothing it reports is ever a reason to loosen the

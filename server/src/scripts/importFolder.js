@@ -13,6 +13,7 @@ import {
 } from "../utils/sanitizeFilename.js";
 import { normalizeText } from "../utils/text.js";
 import { md5Hex } from "../utils/fileMd5.js";
+import { findDocumentByFileMd5 } from "../services/documentService.js";
 
 const IMAGE_ONLY_TEXT_CHARACTER_LIMIT = 20;
 
@@ -52,19 +53,24 @@ async function findPdfFiles(directoryPath) {
   return pdfFiles.sort((left, right) => left.localeCompare(right));
 }
 
-function getExistingDocumentByHash(fileMd5) {
+// The same lookup the upload route uses (documentService.findDocumentByFileMd5),
+// so an older document with no stored fingerprint is found here too.
+function getExistingDocumentByHash(fileMd5, byteLength) {
   if (!fileMd5) {
     return null;
   }
 
-  return db
-    .prepare(`
-      SELECT id, original_filename, stored_filename, extraction_status
-      FROM documents
-      WHERE file_md5 = ?
-      LIMIT 1
-    `)
-    .get(fileMd5) || null;
+  const match = findDocumentByFileMd5(fileMd5, byteLength);
+
+  return match
+    ? db
+        .prepare(`
+          SELECT id, original_filename, stored_filename, extraction_status, archived_at
+          FROM documents
+          WHERE id = ?
+        `)
+        .get(match.id) || null
+    : null;
 }
 
 function isNoTextStatus(status) {
@@ -155,7 +161,7 @@ async function importSinglePdf(filePath, options, report, deps = {}) {
   }
 
   const fileMd5 = md5Hex(fileBuffer);
-  const duplicateByHash = getExistingDocumentByHash(fileMd5);
+  const duplicateByHash = getExistingDocumentByHash(fileMd5, fileBuffer.length);
 
   if (duplicateByHash) {
     recordSkipped(report, {
@@ -164,6 +170,9 @@ async function importSinglePdf(filePath, options, report, deps = {}) {
       reason: "duplicate_md5",
       existingDocumentId: duplicateByHash.id,
       existingFilename: duplicateByHash.original_filename,
+      // Archived documents keep their file_md5, so re-importing a source folder
+      // can never bring an archived PDF back as a new active document.
+      existingDocumentArchived: Boolean(duplicateByHash.archived_at),
       imageOnly: existingDocumentIsImageOnly(duplicateByHash),
     });
     return;
@@ -316,6 +325,13 @@ export function formatImportReport(report) {
     `Failed: ${report.failed}`,
     `IMAGE-ONLY: ${report.imageOnly}`,
   ];
+
+  const archivedDuplicates = report.results.skipped.filter((skip) => skip.existingDocumentArchived);
+  if (archivedDuplicates.length) {
+    lines.push(
+      `Skipped as copies of ARCHIVED documents (not reactivated; restore them with npm run library:archive -- --restore): ${archivedDuplicates.length}`
+    );
+  }
 
   if (report.results.failed.length) {
     lines.push("", "Failed files:");
