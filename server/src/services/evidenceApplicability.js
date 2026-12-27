@@ -307,7 +307,7 @@ function judgeStatementPlacement(scopes, profile, named) {
 // speaks only for its own sentence.
 
 const NEGATION_BEFORE =
-  /\b(?:not?|non|never|cannot|except|without|w\/o|excluding|excludes?|exclusion|exception|other\s+than|unlike|lacking|prohibited)\b[^.;|]*$/i;
+  /\b(?:not?|non|never|cannot|except|without|w\/o|excluding|excludes?|exclusion|exception|other\s+than|unlike|lacking|prohibited)\b[^.;|[]*$/i;
 const UNIT =
   "(?:mm|cm|in\\.?|L|liters?|qts?\\.?|V|\\u03a9|\\u2126|N\\s?[*\\u00b7]?\\s?m|kgf\\s?\\*?\\s?cm|(?:ft|in)\\.?\\s?[*-]?\\s?lbf?s?\\.?|psi|kPa|rpm|\\u00b0\\s?[CF])";
 // What may stand before a row label: a sentence or cell end, or a figure with
@@ -328,6 +328,8 @@ const NUMBERED_HEADING_BEFORE = /\b\d{1,3}\.\s+[A-Z][A-Z\s/-]*\(\s*(?:for\s*)?$/
 // article's first capitalized heading or step, and a diagram title opens with
 // the code. "Use the same tool (2ZR-FE)." after a breadcrumb is neither.
 const ARTICLE_TITLE_AFTER = /^\s*\)\s*(?:$|\d{1,3}\.\s|[A-Z]{3,}|Locations:|Vehicle\s*>)/;
+// "... > Testing 2ZR-FE ENGINE CONTROL: SFI SYSTEM: INSPECTION", "... OIL PAN (for 2ZR-FE): INSPECTION".
+const COLON_TITLE_AFTER = /^(?:\s+[A-Z]{3,}\s+[A-Z]{3,}[A-Z\s/-]*|\s*\)\s*):\s*[A-Z]{3,}/;
 const DIAGRAM_TITLE_BEFORE = /<\s*(?:for\s+)?$/i;
 const DIAGRAM_TITLE_AFTER = /^[^>]*>\s*(?:$|[A-Z0-9(<])/;
 // Two readings of where a sentence ends, each the safe one for its use. An
@@ -379,7 +381,10 @@ function engineMarkersIn(text, ownerEngine) {
   const short = shortCodesIn(text).filter(
     (code) => code.value !== own && !tagged.some((marker) => code.start < marker.end && marker.start < code.end)
   );
-  const named = [...tagged, ...short];
+  const named = [...tagged, ...short].map((marker) =>
+    // "[DRIVE SHAFT (for 2AZ-FE) + ]" is a cross-reference to another article.
+    text.lastIndexOf("[", marker.start) > text.lastIndexOf("]", marker.start) ? { ...marker, kind: "link" } : marker
+  );
   const others = named.length
     ? [...text.matchAll(OTHERS_ROW)].map((match) => ({
         kind: "others_row",
@@ -458,11 +463,21 @@ function labelsFollowFigures({ text, markers }, at) {
  * @returns {"title" | "block" | "sentence" | null}
  */
 function ownerLabelReach(page, marker) {
-  const { text } = page;
+  const { text, markers, resets } = page;
+  const article = resets.filter((reset) => reset.article && reset.at < marker.start).pop();
   const before = text.slice(Math.max(0, marker.start - 60), marker.start);
   const after = text.slice(marker.end, marker.end + 24);
   const colon = LABEL_COLON.test(after);
 
+  if (
+    article &&
+    marker.kind !== "link" &&
+    COLON_TITLE_AFTER.test(text.slice(marker.end, marker.end + 80)) &&
+    sentenceEnd(text, article.at) > marker.start &&
+    !markers.some((other) => other.start > article.at && other.start < marker.start)
+  ) {
+    return "title";
+  }
   if (marker.kind === "article_title") {
     return ARTICLE_TITLE_AFTER.test(after) ? "title" : null;
   }
@@ -538,10 +553,13 @@ function labelledEngineAt(page, offset) {
       const before = text.slice(Math.max(0, marker.start - 60), marker.start);
       block = "other";
       title = isTitle(marker.kind) ? "other" : title;
-      const heads =
+      // A heading that covers numbered steps is followed by step 1; one followed
+      // by a later step is a numbered step itself, its number cut off or unread.
+      const step = resets.find((reset) => reset.at >= marker.end && !reset.article && /^\s*\d/.test(text.slice(reset.at, reset.at + 4)));
+      const heads = (!step || Number.parseInt(text.slice(step.at, step.at + 6), 10) === 1) && (
         (OTHER_HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before)) ||
         HEADS_FIRST_STEP.test(text.slice(marker.end, marker.end + 80)) ||
-        OTHER_HEADING_AFTER.test(text.slice(marker.end, marker.end + 80));
+        OTHER_HEADING_AFTER.test(text.slice(marker.end, marker.end + 80)));
       section = heads ? "other" : section;
     } else if (marker.value === ownerEngine) {
       const reach = ownerLabelReach(page, marker);

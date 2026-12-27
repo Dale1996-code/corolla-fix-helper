@@ -378,3 +378,39 @@ test("fifth review: the owner's text before a new title, or under its own one-wo
   assert.equal(judge(`<2ZR-FE> ${FIGURE.quote}. <2AZ-FE> Oil filter 25 N*m`), "applies");
   assert.equal(judge(`REMOVAL (for 2AZ-FE) 1. REMOVE OIL PAN Drain it. INSTALLATION (for 2ZR-FE) 1. INSTALL DRAIN PLUG ${FIGURE.quote}.`), "not_stated");
 });
+
+// ---- Library comparison of 2026-12-26 (layouts reworded) ----
+
+test("library check: a cross-reference or a numbered 2AZ-FE step does not head the steps after it", () => {
+  for (const chunk of [
+    `Service. (a) Remove the shaft. [FRONT SHAFT ASSEMBLY (for 2AZ-FE) + ] 4. INSTALL OIL PAN ${FIGURE.quote}.`,
+    `BRACKET ASSEMBLY (for 2AZ-FE) (a) Remove the bolt. 8. INSTALL OIL PAN ${FIGURE.quote}.`,
+    `7. REMOVE NO. 4 ENGINE BRACKET (for 2AZ-FE) (a) Remove the bolt. 8. INSTALL OIL PAN ${FIGURE.quote}.`,
+    `12. REMOVE FRONT DRIVE SHAFT ASSEMBLY AND TRANSVERSE ENGINE MOUNTING INSULATOR (for 2AZ-FE) Pull. 13. INSTALL OIL PAN ${FIGURE.quote}.`,
+  ]) {
+    assert.equal(judge(chunk), "not_stated", chunk);
+  }
+  refused(judge(`Service. BRACKET ASSEMBLY (for 2AZ-FE) (a) ${FIGURE.quote}. 8. INSTALL OIL PAN Wipe.`));
+  refused(judge(`<2ZR-FE> ${FIGURE.quote} [OIL PAN (for 2AZ-FE) + ]`));
+});
+
+test("library check: a 'not' about something else does not rule out a bracketed owner's code", () => {
+  assert.notEqual(judge(`Lamp does not come on [2ZR-FE CHART] ${FIGURE.quote}.`), "refused:wrong_variant");
+  refused(judge(`Torque. Not for 2ZR-FE: ${FIGURE.quote}.`));
+});
+
+test("library check: the article titles these manuals print confirm the owner's text, another engine's never", () => {
+  const titles = (engine) => [
+    `Vehicle > Engine > Oil > Testing 2A ${engine} ENGINE CONTROL: OIL PRESSURE: INSPECTION`,
+    `Vehicle > Engine > Oil > Testing OIL PAN (for ${engine}): INSPECTION`,
+  ];
+  for (const title of titles("2ZR-FE")) {
+    assert.equal(judge(`${title} ${FIGURE.quote}.`), "applies", title);
+  }
+  for (const passing of ["2AZ-FE engine: Use the tool for the 2ZR-FE ENGINE CONTROL: OIL PRESSURE:", "Wipe it. See (for 2ZR-FE): INSPECTION"]) {
+    assert.notEqual(judge(`Vehicle > Engine > Oil > Testing ${passing} Wipe. ${FIGURE.quote}.`), "applies", passing);
+  }
+  for (const title of titles("2AZ-FE")) {
+    assert.match(judge(`${title} ${FIGURE.quote}.`), /^refused:/, title);
+  }
+});

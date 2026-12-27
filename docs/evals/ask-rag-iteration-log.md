@@ -5834,4 +5834,13 @@ fifth check of that found three more: a "* for vehicles with 2AZ-FE" footnote, a
 2AZ-FE Models."), and a one-word heading over numbered steps ("INSTALLATION (for 2AZ-FE) 1. …"). With
 those fixed, its generator and the fourth's both accept 0 (they cover only the layouts they generate). The price is
 more refused owner's figures; how many on real pages is not known from invented text. All reviewers
-were Claude agents that had not written the code. Real-library cost: see the entry added when the offline comparison is run.
+were Claude agents that had not written the code. 
+
+**First real-library comparison** (`6d91c64` against main `8659753`, a snapshot, offline, 2ZR-FE saved,
+no chunk tagged; 40,102 sentences of up to 240 characters used as their own quote and claim): 329 newly
+refused, 0 newly accepted. Of 60 read in context, 17 were the 2AZ-FE's text, 8 the 2ZR-FE's, 28 nobody's,
+and 7 unclear. None of 40 `applies` read was the 2AZ-FE's; 11 were unclear. Two causes were fixed: a
+"(for 2AZ-FE)" inside a cross-reference, or on a numbered step whose number was cut off or had "NO. 4"
+in its title, was read as a heading over later steps; and "does not come on [2ZR-FE …" as "not 2ZR-FE".
+Titles ending in a colon ("(for 2ZR-FE): INSPECTION") are now read as titles. The probe skipped most long
+specification tables, so it says little about figures.
