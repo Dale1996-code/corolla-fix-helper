@@ -414,3 +414,11 @@ test("library check: the article titles these manuals print confirm the owner's 
     assert.match(judge(`${title} ${FIGURE.quote}.`), /^refused:/, title);
   }
 });
+
+test("final review: a footnote or a stray bracket does not end a 2AZ-FE heading early", () => {
+  const title = "Vehicle > Engine > Oil > Installation (2ZR-FE) 1. INSTALL OIL PAN";
+  const heading = "LUBRICATION SYSTEM (for 2AZ-FE) Oil capacity 4.0 L* * for vehicles with cooler add more.";
+  refused(judge(`${title} Wipe it. ${heading} ${FIGURE.quote}. 5. INSTALL PAN`));
+  refused(judge(`${title} Torque [N*m. INSTALLATION (for 2AZ-FE) 1. CLEAN PAN Wipe. 2. INSTALL PLUG ${FIGURE.quote}.`));
+  assert.equal(judge(`Service. ${heading} 5. INSTALL PAN ${FIGURE.quote}.`), "not_stated");
+});

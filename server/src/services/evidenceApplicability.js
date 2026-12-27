@@ -381,10 +381,12 @@ function engineMarkersIn(text, ownerEngine) {
   const short = shortCodesIn(text).filter(
     (code) => code.value !== own && !tagged.some((marker) => code.start < marker.end && marker.start < code.end)
   );
-  const named = [...tagged, ...short].map((marker) =>
-    // "[DRIVE SHAFT (for 2AZ-FE) + ]" is a cross-reference to another article.
-    text.lastIndexOf("[", marker.start) > text.lastIndexOf("]", marker.start) ? { ...marker, kind: "link" } : marker
-  );
+  const named = [...tagged, ...short].map((marker) => {
+    // "[DRIVE SHAFT (for 2AZ-FE) + ]" is a cross-reference to another article;
+    // a "[" that is never closed is a stray mark.
+    const inside = text.lastIndexOf("[", marker.start) > text.lastIndexOf("]", marker.start);
+    return inside && /^[^[\]]{0,200}\]/.test(text.slice(marker.end, marker.end + 201)) ? { ...marker, kind: "link" } : marker;
+  });
   const others = named.length
     ? [...text.matchAll(OTHERS_ROW)].map((match) => ({
         kind: "others_row",
@@ -516,6 +518,7 @@ function labelledEngineAt(page, offset) {
   let title = null;
   /** @type {"other" | null} */
   let section = null;
+  let sectionEnd = -1;
   /** @type {"other" | "owner" | null} */
   let block = null;
   let sentence = -1;
@@ -546,21 +549,25 @@ function labelledEngineAt(page, offset) {
     }
     sentence = -1;
     if (!marker) {
+      // A footnote ends a row or block, but not a heading.
       block = null;
-      section = article ? null : section;
+      section = article || at === sectionEnd ? null : section;
       title = article ? null : title;
     } else if (isAgainstOwner(marker.value, isNegated(text, marker), ownerEngine)) {
       const before = text.slice(Math.max(0, marker.start - 60), marker.start);
       block = "other";
       title = isTitle(marker.kind) ? "other" : title;
-      // A heading that covers numbered steps is followed by step 1; one followed
-      // by a later step is a numbered step itself, its number cut off or unread.
-      const step = resets.find((reset) => reset.at >= marker.end && !reset.article && /^\s*\d/.test(text.slice(reset.at, reset.at + 4)));
-      const heads = (!step || Number.parseInt(text.slice(step.at, step.at + 6), 10) === 1) && (
+      const heads =
         (OTHER_HEADING_BEFORE.test(before) && !NUMBERED_HEADING_BEFORE.test(before)) ||
         HEADS_FIRST_STEP.test(text.slice(marker.end, marker.end + 80)) ||
-        OTHER_HEADING_AFTER.test(text.slice(marker.end, marker.end + 80)));
-      section = heads ? "other" : section;
+        OTHER_HEADING_AFTER.test(text.slice(marker.end, marker.end + 80));
+      if (heads) {
+        // A heading that covers numbered steps is followed by step 1. One followed
+        // by a later step is a numbered step itself, its number cut off or unread.
+        const step = resets.find((reset) => reset.at >= marker.end && !reset.article && /^\s*\d/.test(text.slice(reset.at, reset.at + 4)));
+        section = "other";
+        sectionEnd = step && Number.parseInt(text.slice(step.at, step.at + 6), 10) !== 1 ? step.at : -1;
+      }
     } else if (marker.value === ownerEngine) {
       const reach = ownerLabelReach(page, marker);
       // A breadcrumb's title comes before any row in its article.

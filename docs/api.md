@@ -794,7 +794,8 @@ when it sits a sentence or more after its row label in another engine's section,
 unmarked figure in the sentence after "… (for 2AZ-FE).", an owner's figure labelled "(for 2ZR-FE)"
 after a 2AZ-FE one in the same run, a figure for both engines whose label starts with the 2AZ-FE, an unmarked or owner's figure
 followed by a 2AZ-FE's in the same sentence or the next ("40 N·m. Wipe the pan (for 2AZ-FE)"), a
-comparison ("same as 2AZ-FE"), and an owner's step labelled "(b) for 2ZR-FE:" after one labelled "(a) for 2AZ-FE:".
+comparison ("same as 2AZ-FE"), a row labelled by plant and engine
+("except <plant> Made 2ZR-FE"), and an owner's step labelled "(b) for 2ZR-FE:" after one labelled "(a) for 2AZ-FE:".
 
 The server-side `detail` (not in the response) says which: `other_engine`,
 `other_engine_in_force` (the cautious reading), `claim_engine_contradicted`, `scope_unresolved`, `owner_engine_unknown`,

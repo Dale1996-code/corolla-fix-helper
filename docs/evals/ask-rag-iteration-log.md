@@ -5834,7 +5834,7 @@ fifth check of that found three more: a "* for vehicles with 2AZ-FE" footnote, a
 2AZ-FE Models."), and a one-word heading over numbered steps ("INSTALLATION (for 2AZ-FE) 1. …"). With
 those fixed, its generator and the fourth's both accept 0 (they cover only the layouts they generate). The price is
 more refused owner's figures; how many on real pages is not known from invented text. All reviewers
-were Claude agents that had not written the code. 
+were Claude agents that had not written the code.
 
 **First real-library comparison** (`6d91c64` against main `8659753`, a snapshot, offline, 2ZR-FE saved,
 no chunk tagged; 40,102 sentences of up to 240 characters used as their own quote and claim): 329 newly
@@ -5844,3 +5844,19 @@ and 7 unclear. None of 40 `applies` read was the 2AZ-FE's; 11 were unclear. Two 
 in its title, was read as a heading over later steps; and "does not come on [2ZR-FE …" as "not 2ZR-FE".
 Titles ending in a colon ("(for 2ZR-FE): INSPECTION") are now read as titles. The probe skipped most long
 specification tables, so it says little about figures.
+
+**Second comparison** (`b421080` against main `0bd95df`, same snapshot, now with windows ending at each
+figure of the long tables: 37,051 text, 2,633 spec, 7,564 table items; 262 of the last two on passages
+naming the 2AZ-FE): 323 newly refused, 0 newly accepted. All 162 refused spec and table items were read:
+57 the 2AZ-FE's, 84 the 2ZR-FE's, 21 nobody's. All 84 are in two wheel-alignment documents whose rows
+read "except <plant> Made 2ZR-FE". The 33 accepted on passages naming the 2AZ-FE were read too: none is
+the 2AZ-FE's and none read `applies`. 40 random `applies` (of 971): all correct. These refusals are the
+accepted cost of refusing by default (owner decision 2026-12-26).
+
+**Before tagging the library** (`backfill:applicability -- --apply`): on a tagged copy, the oil drain plug
+torque in two oil-change documents becomes `scope_unresolved`. Their title, "2ZR-FE LUBRICATION: OIL
+FILTER: REPLACEMENT;", is tagged as a row label, so it is lost at the first numbered step. Fix the tagger
+first.
+
+A sixth review found no regression and one rare leak, a footnote ending a 2AZ-FE heading early; fixed,
+with an unclosed "[" making later labels links.
