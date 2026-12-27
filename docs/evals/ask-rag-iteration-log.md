@@ -5860,3 +5860,12 @@ first.
 
 A sixth review found no regression and one rare leak, a footnote ending a 2AZ-FE heading early; fixed,
 with an unclosed "[" making later labels links.
+
+**`eval:answers`, one run at `16773a9`** (2ZR-FE saved in the copy, untagged, 7,022 active chunks,
+`gpt-5.5-2026-04-23`, `text-embedding-3-small@512`, rerank off, contract on): **verified 13/14**, exit 1;
+all cases 36/49. The verified failure is `refuse-timing-belt-interval`: `partial` instead of a plain
+refusal, because the reply added drive-belt maintenance points; it gave no interval. No engine rejection
+is involved, and main fails it on the same replies, replayed offline. On the 47 cases main also has, pass
+and fail are identical. One answer differs: `applicability-vehicle-height-wrong-engine` (fails on both)
+goes from `partial` to `not_found`, because four general measuring-point notes beside the height table are
+refused as the 2AZ-FE's, wrongly. The two new engine cases pass. 86 requests, about $1.05 estimated.
