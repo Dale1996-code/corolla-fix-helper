@@ -55,6 +55,7 @@ export const MAX_ID_ATTEMPTS = 5;
  *   skillLevel: string,
  *   requirements: { tools: any, parts: any } | null,
  *   evidenceStatus: string | null,
+ *   suggestedDiagnostics: readonly any[],
  *   createdAt: number,
  * }} PlanRunRecord
  */
@@ -186,7 +187,13 @@ export function createPlanRunStore({
      * safety classifier will be re-run against or the requirement groups the
      * rubric will be re-scored from.
      */
-    save({ tasks = [], skillLevel = "beginner", requirements = null, evidenceStatus = null } = {}) {
+    save({
+      tasks = [],
+      skillLevel = "beginner",
+      requirements = null,
+      evidenceStatus = null,
+      suggestedDiagnostics = [],
+    } = {}) {
       evictExpired();
       makeRoomIn(runs);
 
@@ -200,6 +207,7 @@ export function createPlanRunStore({
           skillLevel,
           requirements: cloneAndDeepFreeze(requirements),
           evidenceStatus,
+          suggestedDiagnostics: cloneAndDeepFreeze(suggestedDiagnostics),
           createdAt: now(),
         })
       );

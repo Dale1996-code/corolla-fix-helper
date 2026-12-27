@@ -54,6 +54,49 @@ artifacts the UI renders never depend on model randomness.
 | `draft_handoff_notes` | Drafts channel-specific copy: a parts shopping list, a mechanic handoff, and a maintenance-log entry |
 | `finalize_repair_plan` | Submits the finished plan as atomic, individually-cited claims. Required before a run can complete |
 
+### Suggested diagnostic actions
+
+A sentence in the brief that only describes a symptom ("They squeal when I
+brake.") or background ("It is due and I have the jack stands out already.") is
+not a repair. `extractRepairTasks` returns it in `suggestedDiagnostics`, apart
+from `tasks` (roadmap PL-2, settling decision D7 of `planner-eval-spec.md`).
+
+**The rule.** A sentence moves only when every clause is a symptom, background,
+or a "when I…" condition, and none asks for work or names a failed part (worn,
+dead, broken, …). Anything else stays a repair task:
+
+| Brief | Result |
+| --- | --- |
+| "Replace the front brake pads. They squeal when I brake." | One task, one suggestion |
+| "Replace the pads because they squeal." | One task |
+| "The brakes squeal and need new pads." | One task |
+| "The brake pads are worn out." | One task |
+| "The brakes grind. They need replacing." | The first sentence stays a task: a sentence that points back ("it", "that", "both") without naming a part, or a request too short to be a task itself, keeps every symptom sentence in the brief a task |
+
+**What a suggestion does.** It has no task id, so no claim can attach to one, and
+it never enters coverage, the evidence status, or the tool and part rows.
+**Its hazard and its difficulty count exactly as a task's do** (owner decisions,
+2026-12-26): the skill row is judged against it, and the safety row stays
+unearned and `ready` stays blocked until it is acknowledged. It is shown under
+"Suggested diagnostic actions" on the page and in the plan text, the mechanic
+handoff, and the saved checklist's notes (never as an item), each time with its
+hazard warning. Readiness adds one line saying it was not planned.
+
+**A brief that names no repair** keeps its symptom sentences as tasks, so the
+manuals are still searched. Each carries `suggestedDiagnostic: true` and is
+labelled "Suggested diagnostic action: …". Readiness is always 0 and
+`not_ready`; hazards still need acknowledging.
+
+**Known limits.** The rule is a word list. A suggestion is not looked up in the
+manuals. A real job worded only as a symptom ("The water pump is leaking.")
+beside a named repair becomes a suggestion, so the tools and parts that job
+needs are never looked up. If they would have been found missing, the plan reads
+up to 20 points higher for each of the two rows; `ready` stays unreachable. The
+owner accepted this known gap on 2026-12-26 (`todo` rows `PL2-requirements` in
+`plannerSuggestedDiagnostics.test.js`). In the other direction, unusual wording
+("I bought the brake pads last week.") is still a task. Naming the work
+("Diagnose the brake squeal") always makes it one.
+
 ### Trust boundary
 
 No model-facing schema exposes `brief`, `tasks`, `skillLevel`, `availableTools`,
@@ -78,8 +121,8 @@ points and moves the checklist off `Shop Recommended`; it does not make a plan
   `runId` ships to the browser as `artifacts.planRunId`. A plan with no
   safety-critical work gets no run id and never shows the control.
 - `POST /api/repair-plan/:runId/safety-acknowledgment` takes `{ acknowledged:
-  boolean }` and **nothing else**. Tasks, skill level, requirement groups, and
-  evidence status all come back out of the server's own record, and
+  boolean }` and **nothing else**. Tasks, suggested diagnostic actions, skill
+  level, requirement groups, and evidence status all come back out of the server's own record, and
   `checkRepairReadiness` / `buildOwnerChecklist` re-run over them. A client
   cannot re-label brake work as non-critical, hand itself satisfied requirement
   groups, or raise its skill level to buy points.
@@ -346,8 +389,8 @@ possible later step. It is not built.
 Score ≥ 80 → `ready`, ≥ 50 → `almost_ready`, otherwise `not_ready`, with hard
 caps: `not_found` → `not_ready`; `partial` → at most `almost_ready`;
 unacknowledged safety-critical work → at most `almost_ready`; procedure not
-confirmed (every plan today) → at most `almost_ready`; no canonical task
-→ 0 / `not_ready`.
+confirmed (every plan today) → at most `almost_ready`; no canonical task, or
+only suggested diagnostic actions → 0 / `not_ready`.
 
 Inventory matching is whole-word, with no fuzzy or embedding guesses, because a
 wrongly-awarded point tells an owner they are ready for a brake job they cannot

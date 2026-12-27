@@ -713,6 +713,40 @@ test("a plan that does not say whether its procedure is complete reads as not co
   expect(await screen.findByText("Procedure not confirmed")).toBeInTheDocument();
 });
 
+// PL-2: a symptom sentence is shown, with its warning, apart from the repairs.
+test("suggested diagnostic actions are listed apart from the tasks, with their warnings", async () => {
+  const frame = doneFrame("partial");
+  frame.artifacts.suggestedDiagnostics = [
+    {
+      title: "They squeal when I brake.",
+      system: "Brakes",
+      safetyFlags: ["Brake work affects stopping safety."],
+    },
+  ];
+  await runWithFrames([frame]);
+
+  const heading = await screen.findByRole("heading", { name: "Suggested diagnostic actions" });
+  const panel = heading.closest("section");
+  expect(within(panel).getByText("They squeal when I brake.")).toBeInTheDocument();
+  expect(within(panel).getByText(/Brake work affects stopping safety/)).toBeInTheDocument();
+  expect(within(panel).getByText(/not planned as repairs/i)).toBeInTheDocument();
+  expect(within(panel).queryByText("Replace front brake pads")).not.toBeInTheDocument();
+});
+
+test("a plan without suggestions shows no suggestions panel", async () => {
+  await runWithFrames([doneFrame("partial")]);
+  await screen.findByText("Replace front brake pads");
+  expect(screen.queryByText("Suggested diagnostic actions")).not.toBeInTheDocument();
+});
+
+test("a symptom-only plan labels its task as a suggested diagnostic action", async () => {
+  const frame = doneFrame("partial");
+  frame.artifacts.tasks[0].suggestedDiagnostic = true;
+  await runWithFrames([frame]);
+
+  expect(await screen.findByText("Suggested diagnostic action, not a confirmed repair")).toBeInTheDocument();
+});
+
 test("RepairPlannerPage shows the partial banner and its gaps", async () => {
   await runWithFrames([
     doneFrame("partial", ["Required tools could not be established from your documents."]),

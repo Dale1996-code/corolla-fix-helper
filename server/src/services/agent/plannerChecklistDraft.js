@@ -1,4 +1,4 @@
-import { STATEMENT_CLAIM_KINDS } from "./repairPlanEvidenceContract.js";
+import { describeSuggestedDiagnostics, STATEMENT_CLAIM_KINDS, taskLabel } from "./repairPlanEvidenceContract.js";
 
 // The checklist a completed Repair Planner run may be saved as.
 //
@@ -16,6 +16,8 @@ import { STATEMENT_CLAIM_KINDS } from "./repairPlanEvidenceContract.js";
 //   - notes carrying the statements the evidence contract ACCEPTED, each with
 //     its document and page, the verified tool/part requirements, and the
 //     safety warnings the classifier raised for those tasks,
+//   - the brief's suggested diagnostic actions with their warnings, in the notes
+//     only: a symptom is never a checklist item beside a named repair (PL-2),
 //   - `sources`: the same citations again, but STRUCTURED -- `documentId` +
 //     `pageNumber` + a title snapshot (roadmap N3.2). The prose above is for a
 //     human to read; these rows are what survives a rename, a deletion, and the
@@ -102,7 +104,7 @@ function truncate(value, limit) {
  * brief the owner typed.
  */
 export function buildDraftTitle(tasks) {
-  const titles = tasks.map((task) => truncate(task?.title, MAX_DRAFT_TITLE_LENGTH)).filter(Boolean);
+  const titles = tasks.map((task) => truncate(taskLabel(task), MAX_DRAFT_TITLE_LENGTH)).filter(Boolean);
 
   if (!titles.length) {
     return "Repair plan";
@@ -222,6 +224,7 @@ function describeRequirementGroup(label, group) {
  *   verifiedClaims?: readonly any[],
  *   citations?: readonly any[],
  *   requirements?: { tools: any, parts: any } | null,
+ *   suggestedDiagnostics?: readonly any[],
  * }} input
  */
 export function buildPlannerChecklistDraft({
@@ -230,6 +233,7 @@ export function buildPlannerChecklistDraft({
   verifiedClaims = [],
   citations = [],
   requirements = null,
+  suggestedDiagnostics = [],
 } = {}) {
   const citationsBySourceId = new Map(
     citations.map((citation) => [citation.sourceId, citation])
@@ -257,7 +261,7 @@ export function buildPlannerChecklistDraft({
     let omitted = 0;
 
     for (const task of tasks) {
-      notes.push(`${task.id}. ${task.title}`);
+      notes.push(`${task.id}. ${taskLabel(task)}`);
 
       const forTask = statements.filter((claim) => claim.taskId === task.id);
 
@@ -310,6 +314,10 @@ export function buildPlannerChecklistDraft({
     }
   }
 
+  if (suggestedDiagnostics.length) {
+    notes.push("", ...describeSuggestedDiagnostics(suggestedDiagnostics));
+  }
+
   return {
     title: buildDraftTitle(tasks),
     // A saved plan is always work not yet started. The owner can move it on from
@@ -317,7 +325,7 @@ export function buildPlannerChecklistDraft({
     status: "planned",
     description: `Saved from a Repair Planner run (${EVIDENCE_LABELS[evidenceStatus] || "not verified"}; procedure not confirmed).`,
     notes: notes.join("\n").trim(),
-    items: tasks.map((task) => ({ text: truncate(task.title, MAX_DRAFT_TITLE_LENGTH) })),
+    items: tasks.map((task) => ({ text: truncate(taskLabel(task), MAX_DRAFT_TITLE_LENGTH) })),
     // The structured twin of the citations rendered into `notes` above. Saved as
     // its own rows so the evidence outlives the prose, the plan run, and the
     // document itself.
