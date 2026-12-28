@@ -5881,3 +5881,16 @@ owner's oil drain plug torque (`scope_unresolved`), and it left another engine's
 end, an exclusion, or a passing word, and not when a second engine follows it as a header. The cautious
 reading uses the same pattern. The version is `scope-v3`, so a scope stored under older rules is ignored;
 the live library has none. Tests are invented text. No prompt, retrieval, or model call changed.
+
+**Measured on copies of the real library** (free, offline, at `956266f`, `scope-v2` tags against `scope-v3`
+tags). 1,913 of 7,022 active chunks changed scope: 1,822 from none to a 2ZR-FE title and 91 from a 2ZR-FE
+row label to a title. A separate check of the printed article titles agreed on all 1,913. Of 13,784 active
+specification and table items, 9 were newly accepted and 0 newly refused; 12 and 0 on archived documents.
+All 21 were read and come from 2ZR-FE articles. The oil drain plug torque is accepted in all four chunks
+that print it. No figure for the 2AZ-FE was found accepted.
+
+**Two limits found, neither changed here.** A step that names both engines in passing ("for 2AZ-FE, or for
+2ZR-FE") is read as a header and carried forward, so tagging would newly refuse a general "drive at 20 km/h"
+step in two active documents (4 items); fix that before running `backfill:applicability -- --apply` on the
+live library. In merged manuals a title can also run on into later pages that print no title of their own:
+2 of 10 sampled archived chunks (wiring diagrams, a menu page), none of 30 active ones.
