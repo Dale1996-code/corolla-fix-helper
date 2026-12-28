@@ -9,6 +9,7 @@
 // stays inline; a missing vehicle there is normal, not an error.
 
 import { db } from "../database.js";
+import { EMPTY_APPLICABILITY_PROFILE, profileFromVehicleRow } from "./vehicleApplicabilityProfile.js";
 
 /**
  * Return the workspace's vehicle row (id + profile columns).
@@ -47,4 +48,20 @@ export function getVehicle() {
 /** Return just the id of the workspace's vehicle. Throws when none exists. */
 export function getVehicleId() {
   return getVehicle().id;
+}
+
+/**
+ * The vehicle's variant details (Settings -> Variant details) as the evidence
+ * check reads them. Never throws: with no vehicle row, or a database the
+ * profile columns are missing from, every value is unknown -- which the
+ * applicability check treats as "cannot be confirmed", never as a match.
+ *
+ * @returns {import("./vehicleApplicabilityProfile.js").ApplicabilityProfile}
+ */
+export function getApplicabilityProfile() {
+  try {
+    return profileFromVehicleRow(getVehicle());
+  } catch {
+    return { ...EMPTY_APPLICABILITY_PROFILE };
+  }
 }

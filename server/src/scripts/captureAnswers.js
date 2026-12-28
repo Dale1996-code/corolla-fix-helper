@@ -140,6 +140,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     "../services/aiAnswerService.js"
   );
   const { buildCaptureHeader, captureAnswerCases } = await import("../evals/answerCapture.js");
+  // The engine code Ask judges these replies under, kept so a replay does too.
+  const { getApplicabilityProfile } = await import("../services/vehicleService.js");
 
   const { revision, dirty } = readGitRevision();
   const header = buildCaptureHeader({
@@ -172,6 +174,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     writeLine: (line) => fs.appendFileSync(capturePath, `${line}\n`, "utf8"),
     header,
     caseDelayMs: Number(process.env.EVAL_CASE_DELAY_MS || 2000),
+    applicabilityProfile: getApplicabilityProfile(),
   });
 
   console.log("");

@@ -131,7 +131,7 @@ test("--apply migrates the database, tags every chunk, and keeps the embeddings"
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Tagged: 2 chunks in 1 document/);
-  assert.match(result.stdout, /Tagged at scope-v1 now: 2 of 2 chunks/);
+  assert.match(result.stdout, /Tagged at scope-v2 now: 2 of 2 chunks/);
   const after = inspect(file);
   assert.equal(after.migrated, true);
   assert.equal(after.tagged, 2);

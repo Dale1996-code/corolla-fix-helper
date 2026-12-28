@@ -4,14 +4,17 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 
-// N5 P2 stores each chunk's applicability scope but must change NOTHING anyone
-// sees: Ask, the planner, and retrieval behave exactly as before until a later
-// phase enforces scope on purpose. applicabilityNotEnforced.test.js checks the
-// source text; this is the runtime half. It runs the real retrieval, the
-// planner's search tool, and the Ask core (with only the model call faked)
-// three times -- with the scopes the rebuild stored, with every chunk claiming
-// another engine under an unknown tagger version, and with the columns empty --
-// and requires identical output, including exactly what the model is shown.
+// N5 P2 stores each chunk's applicability scope; N5 P3 lets exactly one reader
+// use it -- the Ask verifier's last step, which can only reject more.
+// applicabilityNotEnforced.test.js checks the source text; this is the runtime
+// half. It runs the real retrieval, the planner's search tool, and the Ask core
+// (with only the model call faked) under four states of the columns -- the
+// scopes the rebuild stored, every chunk claiming another engine under an
+// unknown tagger version, the columns empty, and every chunk claiming another
+// engine under the CURRENT version -- and requires that retrieval, the planner,
+// and the text the model is shown never change; that Ask's answer does not
+// change for a stale or missing scope; and that it does change, by refusing the
+// claim, only for a current one.
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "corolla-fix-helper-scope-not-read-"));
 process.env.DATABASE_FILE = path.join(tempRoot, "scope-not-read.db");
@@ -30,8 +33,13 @@ const { retrieveKeywordChunks, retrieveRelevantChunks } = await import(
 );
 const { searchRepairDocs } = await import("../src/services/agent/repairTools.js");
 const { askQuestionUsingDocuments } = await import("../src/services/aiAnswerService.js");
+const { buildEvidenceContext } = await import("../src/services/askEvidenceContract.js");
+const { ENTRY_SCOPE_VERSION } = await import("../src/services/evidenceApplicability.js");
 
 initializeDatabase();
+// The owner has saved an engine code, so an unscoped chunk's claim verifies
+// whatever the profile check would make of a scoped one.
+db.prepare("UPDATE vehicles SET engine_code = '2ZR-FE'").run();
 
 after(() => {
   if (typeof db.close === "function") {
@@ -93,9 +101,14 @@ async function observeEverything() {
     generateEvidenceAnswer: async ({ chunks }) => {
       shownToModel = chunks;
       // An honest fake model: it cites the source (S1, S2, ... in the order it
-      // was shown) that really prints its quote.
+      // was shown) that really prints its quote -- the shared procedure, whose
+      // text names no engine, so only a stored scope can change its verdict.
       const quote = "Oil drain plug torque 37 N*m";
-      const sourceId = `S${chunks.findIndex((chunk) => String(chunk.chunkText).includes(quote)) + 1}`;
+      const sourceId = `S${
+        chunks.findIndex(
+          (chunk) => chunk.documentTitle === "Oil Drain Plug" && String(chunk.chunkText).includes(quote)
+        ) + 1
+      }`;
       return {
         documentSupported: [{ claim: "The oil drain plug torque is 37 N*m.", sourceId, evidenceQuote: quote }],
         generalGuidance: [],
@@ -110,12 +123,24 @@ async function observeEverything() {
       hybrid: await retrieve(QUESTION),
       planner: await searchRepairDocs({ query: QUESTION, taskId: "task-1" }, { retrieve }),
       ask,
-      shownToModel,
+      // Exactly the text the model is given. The chunk objects themselves now
+      // also carry their stored scope for the verifier, which is not shown.
+      modelContext: buildEvidenceContext(shownToModel),
+      shownCount: shownToModel.length,
     })
   );
 }
 
-test("Ask, the planner, and retrieval ignore whatever the scope columns hold", async () => {
+/** Everything except the Ask answer: these never read the scope. */
+const unaffected = ({ keyword, hybrid, planner, modelContext, shownCount }) => ({
+  keyword,
+  hybrid,
+  planner,
+  modelContext,
+  shownCount,
+});
+
+test("retrieval, the planner, and the model context ignore the scope columns; Ask reads only a current one", async () => {
   // Preconditions: the rebuild stored real scopes, the semantic path runs, and
   // the Ask call goes all the way to a verified answer.
   const scoped = db
@@ -127,7 +152,7 @@ test("Ask, the planner, and retrieval ignore whatever the scope columns hold", a
   const withStoredScopes = await observeEverything();
   assert.equal(withStoredScopes.ask.status, "answered", "precondition: Ask reaches a verified answer");
   assert.ok(withStoredScopes.keyword.length > 0 && withStoredScopes.hybrid.length > 0);
-  assert.ok(withStoredScopes.planner.citations.length > 0 && withStoredScopes.shownToModel.length > 0);
+  assert.ok(withStoredScopes.planner.citations.length > 0 && withStoredScopes.shownCount > 0);
   assert.deepEqual(await observeEverything(), withStoredScopes, "precondition: the observation is repeatable");
 
   db.prepare("UPDATE document_chunks SET scope_at_start = ?, scope_version = 'scope-v999'").run(
@@ -140,4 +165,16 @@ test("Ask, the planner, and retrieval ignore whatever the scope columns hold", a
 
   db.prepare("UPDATE document_chunks SET scope_at_start = NULL, scope_version = NULL").run();
   assert.deepEqual(await observeEverything(), withStoredScopes, "empty scope columns changed something");
+
+  // A scope the CURRENT tagger wrote is trusted: every chunk now sits inside a
+  // 2AZ-FE block, so the drain-plug claim is the other engine's and is refused.
+  db.prepare("UPDATE document_chunks SET scope_at_start = ?, scope_version = ?").run(
+    JSON.stringify({ engine: { value: "2AZ-FE", exclude: false, kind: "inline_for" }, plant: null }),
+    ENTRY_SCOPE_VERSION
+  );
+  const currentOtherEngine = await observeEverything();
+  assert.deepEqual(unaffected(currentOtherEngine), unaffected(withStoredScopes), "a current scope changed retrieval, the planner, or the model context");
+  assert.equal(currentOtherEngine.ask.status, "not_found");
+  assert.equal(currentOtherEngine.ask.evidence.documentSupported.length, 0);
+  assert.ok(currentOtherEngine.ask.evidence.gaps.some((gap) => /another engine, 2AZ-FE/.test(gap)));
 });
