@@ -30,7 +30,9 @@ import {
 /** Bump when a rule changes, so persisted scopes (P2) can be recomputed. */
 // scope-v2 (2026-11-29, PR #210 review): an engine named in passing is a
 // "mention", not a row label, so a scope stored under v1 rules is stale.
-export const APPLICABILITY_SCOPE_VERSION = "scope-v2";
+// scope-v3 (2026-12-28): a code opening an all-capitals article title is that
+// article's title, not a row label.
+export const APPLICABILITY_SCOPE_VERSION = "scope-v3";
 
 /** Engine codes measured in this corpus. Any other code-shaped token is unknown. */
 export const KNOWN_ENGINE_CODES = Object.freeze([
@@ -114,6 +116,13 @@ const LABEL_SUFFIX =
 const COLUMN_HEADER_MAX_GAP = 40;
 const EXCEPT_PLANT_TOKEN = /\bExcept[\s_]+TMC[\s_]+Made\b/gi;
 const PLANT_TOKEN = /\b(TMC|TMMT|NUMMI|TMMC)[\s_]+Made\b/gi;
+/**
+ * What follows a code that opens an all-capitals article title: "ENGINE
+ * CONTROL: SFI SYSTEM", or one word and two more parts, "LUBRICATION: OIL
+ * FILTER: REPLACEMENT". One word and one colon ("NOTICE: Take") is not enough.
+ */
+export const CAPITALS_TITLE_AFTER =
+  /^\s+(?:[A-Z]{3,}\s+[A-Z]{3,}[A-Z\s/-]*:\s*[A-Z]{3,}|[A-Z]{3,}:\s*[A-Z]{3,}[A-Z\s/-]*:\s*[A-Z]{3,})/;
 const ARTICLE_START = /\bVehicle\s*>/g;
 const ARTICLE_TERMINATORS = ["Locations:", " NOTICE", " CAUTION", " HINT"];
 const ARTICLE_MAX_LENGTH = 250;
@@ -316,6 +325,23 @@ export function findScopeMarkers(text, { keepDesignations = false } = {}) {
     ) {
       left.kind = "column_header";
       right.kind = "column_header";
+    }
+  }
+
+  // "Vehicle > ... Replacement 2ZR-FE LUBRICATION: OIL FILTER: REPLACEMENT;"
+  // The first code in an article's breadcrumb, opening an all-capitals title, is
+  // the article's own title. As a row label it ended at step 1, which left the
+  // owner's later figures unresolved and another engine's unlabelled.
+  for (const article of articles) {
+    const first = engineMarkers.find((marker) => marker.start >= article.start);
+    if (
+      first?.kind === "row_label" &&
+      !first.exclude &&
+      first.end <= article.end &&
+      !/[.;]\s/.test(blanked.slice(article.start, first.start)) &&
+      CAPITALS_TITLE_AFTER.test(blanked.slice(first.end, first.end + 80))
+    ) {
+      first.kind = "article_title";
     }
   }
 

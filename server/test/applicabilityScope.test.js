@@ -33,7 +33,7 @@ const plant = (kind, value, exclude = false) => ({ axis: "plant", kind, value, e
 // ---- constants ----
 
 test("the scope version and the known values are pinned", () => {
-  assert.equal(APPLICABILITY_SCOPE_VERSION, "scope-v2");
+  assert.equal(APPLICABILITY_SCOPE_VERSION, "scope-v3");
   assert.deepEqual(KNOWN_ENGINE_CODES, [
     "2ZR-FE",
     "2AZ-FE",
@@ -614,4 +614,56 @@ test("two engines named together in prose are still a column header", () => {
     engine("column_header", "2ZR-FE"),
     engine("column_header", "2AZ-FE"),
   ]);
+});
+
+// ---- An all-capitals article title that opens with its engine (scope-v3) ----
+//
+// The merged manual titles its articles "<ENGINE> <SYSTEM>: <PART>: <ACTION>".
+// Read as a row label, the title ended at the first numbered step: the owner's
+// later figures became unresolved once a chunk was tagged, and another engine's
+// became unlabelled.
+
+const mergedTitle = (code, system = "LUBRICATION") =>
+  `Vehicle > Engine > Oil Pan > Service and Repair ${code} ${system}: OIL PAN: REMOVAL; 2009 MY Corolla [12/2007 - ]`;
+
+for (const code of ["2ZR-FE", "2AZ-FE"]) {
+  test(`a merged-manual title scopes its whole article and the next page (${code})`, () => {
+    const scope = { value: code, exclude: false, kind: "article_title" };
+    for (const system of ["LUBRICATION", "ENGINE MECHANICAL"]) {
+      const [first, second] = computeDocumentScopes([
+        { pageNumber: 1, text: `${mergedTitle(code, system)} 1. REMOVE PAN ${"filler word ".repeat(120)}2. INSTALL PLUG Drain plug 40 N*m` },
+        { pageNumber: 2, text: "Wipe it. 3. INSTALL PAN Pan bolt 9 N*m" },
+      ]);
+      assert.deepEqual(scopeAt(first.segments, first.text.indexOf("40 N*m")).engine, scope, system);
+      assert.deepEqual(first.chunks[1].entryScope.engine, scope, system);
+      assert.deepEqual(scopeAt(second.segments, second.text.indexOf("9 N*m")).engine, scope, system);
+    }
+  });
+}
+
+test("a merged-manual title ends at the next article, and another engine's row in it stops it crossing a page", () => {
+  assert.equal(scopeOf(`${mergedTitle("2ZR-FE")} wipe Vehicle > Brakes > Pads HINT: Bolt 40 N*m`, "40").engine, null);
+  const pages = computeDocumentScopes([
+    { pageNumber: 1, text: `${mergedTitle("2ZR-FE")} 1. INSTALL PLUG 2AZ-FE engine: Drain plug 45 N*m` },
+    { pageNumber: 2, text: "Pan bolt 9 N*m" },
+  ]);
+  assert.deepEqual(pages[1].chunks[0].entryScope.engine, { unresolved: true, kind: "article_title" });
+});
+
+test("a code that does not open an all-capitals title keeps its old reading", () => {
+  const start = "Vehicle > Engine > Oil Pan > Service and Repair";
+  for (const [text, kind] of [
+    [`${start} Except 2ZR-FE LUBRICATION: OIL PAN: REMOVAL`, "row_label"],
+    [`${start} Use the 2ZR-FE LUBRICATION: OIL PAN: REMOVAL`, "mention"],
+    [`${start} Wipe it. 2ZR-FE LUBRICATION: OIL PAN: REMOVAL`, "row_label"],
+    [`${start} 2ZR-FE NOTICE: Take care`, "row_label"],
+    [`${start} 2ZR-FE Oil drain plug: 40 N*m`, "row_label"],
+    ["Clean up. 2ZR-FE LUBRICATION: OIL PAN: REMOVAL", "row_label"],
+  ]) {
+    assert.equal(shape(text)[0].kind, kind, text);
+  }
+  assert.deepEqual(
+    shape(`${start} 2ZR-FE LUBRICATION: OIL PAN: 2AZ-FE LUBRICATION: OIL PAN: REMOVAL`).map((marker) => marker.kind),
+    ["column_header", "column_header"]
+  );
 });

@@ -5869,3 +5869,15 @@ is involved, and main fails it on the same replies, replayed offline. On the 47 
 and fail are identical. One answer differs: `applicability-vehicle-height-wrong-engine` (fails on both)
 goes from `partial` to `not_found`, because four general measuring-point notes beside the height table are
 refused as the 2AZ-FE's, wrongly. The two new engine cases pass. 86 requests, about $1.05 estimated.
+
+## 2026-12-28 — Tagger `scope-v3`: an all-capitals article title is a title
+
+**Problem.** The merged manual titles articles "2ZR-FE LUBRICATION: OIL FILTER: REPLACEMENT;". The tagger
+read the code as a row label, which ends at the first numbered step. On a tagged copy that refused the
+owner's oil drain plug torque (`scope_unresolved`), and it left another engine's later steps unlabelled.
+
+**Change.** The first code in an article's breadcrumb, straight before an all-capitals title with a colon
+("ENGINE CONTROL: SFI SYSTEM", or one word and two more parts), is an `article_title`. Not after a sentence
+end, an exclusion, or a passing word, and not when a second engine follows it as a header. The cautious
+reading uses the same pattern. The version is `scope-v3`, so a scope stored under older rules is ignored;
+the live library has none. Tests are invented text. No prompt, retrieval, or model call changed.

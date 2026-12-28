@@ -7,6 +7,7 @@ import test from "node:test";
 // verifier, because the promise is about what reaches the owner. Every string
 // is invented text (the repository is public).
 import { verifyEvidence } from "../src/services/askEvidenceContract.js";
+import { APPLICABILITY_SCOPE_VERSION, resolveSegments, scopeAt } from "../src/services/applicabilityScope.js";
 import { EMPTY_APPLICABILITY_PROFILE } from "../src/services/vehicleApplicabilityProfile.js";
 
 const FIGURE = { quote: "Oil drain plug 40 N*m", claim: "The oil drain plug torque is 40 N*m." };
@@ -124,7 +125,7 @@ test("a label cut at the start of a chunk may have lost its 'Except', so it is n
 test("a stored scope's row or block for the owner's engine is not confirmation; another engine's refuses", () => {
   const stored = (value, kind) => ({
     scopeAtStart: JSON.stringify({ engine: { value, exclude: false, kind }, plant: null }),
-    scopeVersion: "scope-v2",
+    scopeVersion: "scope-v3",
   });
 
   assert.equal(judge(`${FIGURE.quote}.`, stored("2ZR-FE", "row_label")), "not_stated");
@@ -205,7 +206,7 @@ test("review B1-B3: text the page prints for the 2AZ-FE is refused whatever owne
   refused(
     judge(`${FIGURE.quote} (for 2AZ-FE) Next wipe.`, {
       scopeAtStart: JSON.stringify({ engine: { value: "2ZR-FE", exclude: false, kind: "article_title" }, plant: null }),
-      scopeVersion: "scope-v2",
+      scopeVersion: "scope-v3",
     })
   );
 });
@@ -421,4 +422,20 @@ test("final review: a footnote or a stray bracket does not end a 2AZ-FE heading 
   refused(judge(`${title} Wipe it. ${heading} ${FIGURE.quote}. 5. INSTALL PAN`));
   refused(judge(`${title} Torque [N*m. INSTALLATION (for 2AZ-FE) 1. CLEAN PAN Wipe. 2. INSTALL PLUG ${FIGURE.quote}.`));
   assert.equal(judge(`Service. ${heading} 5. INSTALL PAN ${FIGURE.quote}.`), "not_stated");
+});
+
+test("scope-v3: a merged-manual title confirms the owner's later steps, on its page and from a stored scope", () => {
+  const title = (code) =>
+    `Vehicle > Engine > Oil Pan > Service and Repair ${code} LUBRICATION: OIL PAN: REMOVAL; 2009 MY Corolla [12/2007 - ] 1. DRAIN OIL Wipe it. 2. INSTALL PLUG ${FIGURE.quote}.`;
+  assert.equal(judge(title("2ZR-FE")), "applies");
+  assert.match(judge(title("2AZ-FE")), /^refused:/);
+
+  const later = `Wipe it. 2. INSTALL PLUG ${FIGURE.quote}.`;
+  const stored = (code) => {
+    const page = title(code);
+    const { segments } = resolveSegments(page);
+    return { scopeAtStart: JSON.stringify(scopeAt(segments, page.indexOf("Wipe it"))), scopeVersion: APPLICABILITY_SCOPE_VERSION };
+  };
+  assert.equal(judge(later, stored("2ZR-FE")), "applies");
+  assert.match(judge(later, stored("2AZ-FE")), /^refused:/);
 });
