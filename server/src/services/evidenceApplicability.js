@@ -40,6 +40,7 @@
 
 import {
   APPLICABILITY_SCOPE_VERSION,
+  CAPITALS_TITLE_AFTER,
   KNOWN_ENGINE_CODES,
   PLANT_VALUES,
   classifyScope,
@@ -328,8 +329,8 @@ const NUMBERED_HEADING_BEFORE = /\b\d{1,3}\.\s+[A-Z][A-Z\s/-]*\(\s*(?:for\s*)?$/
 // article's first capitalized heading or step, and a diagram title opens with
 // the code. "Use the same tool (2ZR-FE)." after a breadcrumb is neither.
 const ARTICLE_TITLE_AFTER = /^\s*\)\s*(?:$|\d{1,3}\.\s|[A-Z]{3,}|Locations:|Vehicle\s*>)/;
-// "... > Testing 2ZR-FE ENGINE CONTROL: SFI SYSTEM: INSPECTION", "... OIL PAN (for 2ZR-FE): INSPECTION".
-const COLON_TITLE_AFTER = /^(?:\s+[A-Z]{3,}\s+[A-Z]{3,}[A-Z\s/-]*|\s*\)\s*):\s*[A-Z]{3,}/;
+// "... OIL PAN (for 2ZR-FE): INSPECTION". (CAPITALS_TITLE_AFTER reads "2ZR-FE ENGINE CONTROL: SFI SYSTEM".)
+const PARENTHESIZED_TITLE_AFTER = /^\s*\)\s*:\s*[A-Z]{3,}/;
 const DIAGRAM_TITLE_BEFORE = /<\s*(?:for\s+)?$/i;
 const DIAGRAM_TITLE_AFTER = /^[^>]*>\s*(?:$|[A-Z0-9(<])/;
 // Two readings of where a sentence ends, each the safe one for its use. An
@@ -474,7 +475,7 @@ function ownerLabelReach(page, marker) {
   if (
     article &&
     marker.kind !== "link" &&
-    COLON_TITLE_AFTER.test(text.slice(marker.end, marker.end + 80)) &&
+    [CAPITALS_TITLE_AFTER, PARENTHESIZED_TITLE_AFTER].some((title) => title.test(text.slice(marker.end, marker.end + 80))) &&
     sentenceEnd(text, article.at) > marker.start &&
     !markers.some((other) => other.start > article.at && other.start < marker.start)
   ) {

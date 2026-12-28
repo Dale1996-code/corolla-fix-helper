@@ -5869,3 +5869,28 @@ is involved, and main fails it on the same replies, replayed offline. On the 47 
 and fail are identical. One answer differs: `applicability-vehicle-height-wrong-engine` (fails on both)
 goes from `partial` to `not_found`, because four general measuring-point notes beside the height table are
 refused as the 2AZ-FE's, wrongly. The two new engine cases pass. 86 requests, about $1.05 estimated.
+
+## 2026-12-28 — Tagger `scope-v3`: an all-capitals article title is a title
+
+**Problem.** The merged manual titles articles "2ZR-FE LUBRICATION: OIL FILTER: REPLACEMENT;". The tagger
+read the code as a row label, which ends at the first numbered step. On a tagged copy that refused the
+owner's oil drain plug torque (`scope_unresolved`), and it left another engine's later steps unlabelled.
+
+**Change.** The first code in an article's breadcrumb, straight before an all-capitals title with a colon
+("ENGINE CONTROL: SFI SYSTEM", or one word and two more parts), is an `article_title`. Not after a sentence
+end, an exclusion, or a passing word, and not when a second engine follows it as a header. The cautious
+reading uses the same pattern. The version is `scope-v3`, so a scope stored under older rules is ignored;
+the live library has none. Tests are invented text. No prompt, retrieval, or model call changed.
+
+**Measured on copies of the real library** (free, offline, at `956266f`, `scope-v2` tags against `scope-v3`
+tags). 1,913 of 7,022 active chunks changed scope: 1,822 from none to a 2ZR-FE title and 91 from a 2ZR-FE
+row label to a title. A separate check of the printed article titles agreed on all 1,913. Of 13,784 active
+specification and table items, 9 were newly accepted and 0 newly refused; 12 and 0 on archived documents.
+All 21 were read and come from 2ZR-FE articles. The oil drain plug torque is accepted in all four chunks
+that print it. No figure for the 2AZ-FE was found accepted.
+
+**Two limits found, neither changed here.** A step that names both engines in passing ("for 2AZ-FE, or for
+2ZR-FE") is read as a header and carried forward, so tagging would newly refuse a general "drive at 20 km/h"
+step in two active documents (4 items); fix that before running `backfill:applicability -- --apply` on the
+live library. In merged manuals a title can also run on into later pages that print no title of their own:
+2 of 10 sampled archived chunks (wiring diagrams, a menu page), none of 30 active ones.

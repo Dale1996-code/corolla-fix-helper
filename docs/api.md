@@ -737,7 +737,8 @@ from unless the column rules above can read the row.
 **Vehicle applicability** (N5 P3, `services/evidenceApplicability.js`). One manual can print
 a specification per engine, often in one table. The last check reads which engine the cited
 chunk prints the claim's figure for, with the applicability tagger
-(`services/applicabilityScope.js`): an article title ("Replacement (2AZ-FE)"), a "(for 2AZ-FE)"
+(`services/applicabilityScope.js`): an article title ("Replacement (2AZ-FE)", or a code opening
+an all-capitals title, "2AZ-FE LUBRICATION: OIL FILTER: REPLACEMENT"), a "(for 2AZ-FE)"
 block, a "2AZ-FE engine:" row label, an exclusion ("Except 2ZR-FE"), a legend, a column header.
 An engine code is a row label only in a label position — followed by a colon, an "engine" word
 and a colon, a figure, or a capitalized word; in parentheses; or right after "for", "w/", or an
@@ -746,7 +747,7 @@ cannot say which engine the text after it covers, so that stretch reads `unresol
 next label, numbered step, or title — unless it repeats the engine already in force (PR #210
 review; before, a mention was read as a row label and handed the next figure to that engine).
 It starts from the scope the chunk's first word sat in on its page (stored per chunk by N5 P2)
-when that was stored by the current tagger version (`scope-v2`) and every stored value is one
+when that was stored by the current tagger version (`scope-v3`) and every stored value is one
 the tagger writes — a known code on its own axis, under a kind that carries a value, with no
 extra field; otherwise the chunk is read on its own. The ALLDATA account header ("…Corolla
 L4-1.8L (2ZR-FE)") and the vehicle designation "1.8L (2ZR-FE)" are never read as evidence in
